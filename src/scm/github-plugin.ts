@@ -70,6 +70,27 @@ function parseGitHubError(error: unknown): GitHubErrorDetails {
   return { status, message };
 }
 
+async function retryGitHubRead<T>(request: () => Promise<T>): Promise<T> {
+  for (const delay of [250, 500]) {
+    try {
+      return await request();
+    } catch (error: unknown) {
+      const { status } = parseGitHubError(error);
+      // Octokit also reports connection failures as 500.
+      if (
+        status !== 500 &&
+        status !== 502 &&
+        status !== 503 &&
+        status !== 504
+      ) {
+        throw error;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return request();
+}
+
 function repoRef(repo: ParsedRepo): string {
   return `${repo.owner}/${repo.repo}`;
 }
@@ -326,14 +347,16 @@ export function createGitHubPlugin(): VersionaryPluginRuntime & ScmClient {
       const pulls: Awaited<ReturnType<typeof octokit.pulls.list>>["data"] = [];
       try {
         for (let page = 1; ; page += 1) {
-          const response = await octokit.pulls.list({
-            owner: repo.owner,
-            repo: repo.repo,
-            state: "open",
-            base: input.baseBranch,
-            per_page: 100,
-            page,
-          });
+          const response = await retryGitHubRead(() =>
+            octokit.pulls.list({
+              owner: repo.owner,
+              repo: repo.repo,
+              state: "open",
+              base: input.baseBranch,
+              per_page: 100,
+              page,
+            }),
+          );
           pulls.push(...response.data);
           if (response.data.length < 100) {
             break;

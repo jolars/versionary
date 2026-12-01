@@ -124,6 +124,7 @@ describe("github plugin hardening matrix", () => {
 
   afterEach(() => {
     clearGitHubEnv();
+    vi.useRealTimers();
   });
 
   it("fails when GITHUB_REPOSITORY is missing", async () => {
@@ -255,6 +256,72 @@ describe("github plugin hardening matrix", () => {
       },
     ]);
   });
+
+  it("retries the same page after Octokit wraps a broken connection as a 500", async () => {
+    process.env.GITHUB_REPOSITORY = "owner/repo";
+    process.env.GITHUB_TOKEN = "token";
+    vi.useFakeTimers();
+    mockApi.pulls.list
+      .mockResolvedValueOnce({
+        data: Array.from({ length: 100 }, (_, index) => ({
+          ...pr(index + 1),
+          head: { ref: "feature/example" },
+        })),
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("write EPIPE"), { status: 500 }),
+      )
+      .mockResolvedValueOnce({
+        data: [
+          {
+            ...pr(101),
+            title: "release a",
+            head: { ref: "versionary/release/a" },
+            base: { ref: "main" },
+            labels: [],
+          },
+        ],
+      });
+
+    const result = createGitHubPlugin().listOpenReviewRequests(
+      { baseBranch: "main", headBranchPrefix: "versionary/release/" },
+      { cwd: process.cwd() },
+    );
+    await Promise.all([
+      expect(result).resolves.toMatchObject([{ number: 101 }]),
+      vi.runAllTimersAsync(),
+    ]);
+    expect(
+      mockApi.pulls.list.mock.calls.map(([request]) => request.page),
+    ).toEqual([1, 2, 2]);
+  });
+
+  it.each([
+    { status: 503, attempts: 3 },
+    { status: 403, attempts: 1 },
+  ])(
+    "stops listing open PRs after $attempts attempt(s) for HTTP $status",
+    async ({ status, attempts }) => {
+      process.env.GITHUB_REPOSITORY = "owner/repo";
+      process.env.GITHUB_TOKEN = "token";
+      vi.useFakeTimers();
+      mockApi.pulls.list.mockRejectedValue(
+        Object.assign(new Error(`HTTP ${status}`), { status }),
+      );
+
+      const result = createGitHubPlugin().listOpenReviewRequests(
+        { baseBranch: "main", headBranchPrefix: "versionary/release/" },
+        { cwd: process.cwd() },
+      );
+      await Promise.all([
+        expect(result).rejects.toThrow(
+          `Failed listing open pull requests into "main": [owner/repo] HTTP ${status}`,
+        ),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(mockApi.pulls.list).toHaveBeenCalledTimes(attempts);
+    },
+  );
 
   it("closes matching open release PR and comments reason", async () => {
     process.env.GITHUB_REPOSITORY = "owner/repo";
