@@ -4,9 +4,9 @@ Thanks for your interest in improving Versionary! This guide covers the
 development setup, the commands we use, and the conventions that keep the
 project releasable (Versionary releases itself with Versionary).
 
-Versionary is in early, alpha-stage development. Breaking changes are fine
-before `1.0.0`—but they still go through Conventional Commits so the changelog
-and version stay accurate.
+Versionary is stable and follows Semantic Versioning. If your change breaks
+backward compatibility, mark it as breaking in the commit message so Versionary
+records it in the changelog and bumps the major version.
 
 ## Development environment
 

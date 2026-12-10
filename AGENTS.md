@@ -19,9 +19,9 @@ surface area.
 
 ## Development Status
 
-The project is in early, alpha-stage development. Breaking changes are generally
-just fine at this stage. Once we get to 1.0.0, we will start caring about
-backwards compatibility.
+Versionary is stable. Preserve backward compatibility in minor and patch
+releases. Mark breaking changes in Conventional Commits so they trigger a major
+release.
 
 ## Conventional Commits and Semantic Versioning
 

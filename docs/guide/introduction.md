@@ -55,10 +55,10 @@ When in doubt, Versionary favors:
 
 ## Status
 
-Versionary is in early, alpha-stage development. Breaking changes are expected
-before `1.0.0`. The
-[changelog](https://github.com/jolars/versionary/blob/main/CHANGELOG.md) tracks
-what has shipped.
+Versionary is stable and follows Semantic Versioning. Breaking changes ship in
+major releases. See the
+[changelog](https://github.com/jolars/versionary/blob/main/CHANGELOG.md) for
+release history.
 
 ## Next steps
 

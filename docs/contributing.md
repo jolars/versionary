@@ -1,8 +1,6 @@
 # Contributing
 
-Contributions are welcome! Versionary is in early, alpha-stage development, so
-there's plenty to do and breaking changes are still on the table before
-`1.0.0`.
+Contributions to Versionary are welcome!
 
 The authoritative contributing guide lives at the repository root:
 
