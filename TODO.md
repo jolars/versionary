@@ -31,6 +31,13 @@ workflows.
 
 ## Trunk-based development support
 
+- [ ] Detect stale release plans before tagging merged release PRs. If a
+      releasable commit lands after the PR is generated, the tag can include
+      that commit while the changelog or generated artifacts omit it. Later
+      releases then skip the commit because it precedes the tag. Validate the
+      plan against the commits the tag would cover and surface mismatches so
+      the release can be regenerated. Allow unrelated commits that leave the
+      plan unchanged. See [Datamonger's registry 1.9.0 follow-up](https://github.com/jolars/datamonger/commit/fa7c99d474c73f2b3c43e63ca639843221651f1e).
 - [ ] Harden baseline/range computation to avoid duplicate releases in
       fast-moving default branches.
 - [ ] Document recommended CI patterns for trunk-based teams using `pnpm run`.
