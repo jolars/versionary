@@ -6,7 +6,7 @@ settings:
 
 overrides:
   vite@5: ^6.4.3
-  esbuild@0.21.5: ^0.25.0
+  esbuild@0.21.5: ^0.28.0
 
 importers:
 
