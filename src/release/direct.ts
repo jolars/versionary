@@ -1,5 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { loadConfig } from "../config/load-config.js";
+import {
+  failOnStaleReleases,
+  findStaleReleases,
+  hasReleaseRecoveryAtHead,
+} from "./freshness.js";
 import { hasExternalReleaseMode } from "./mode.js";
 import { createReleasePlan } from "./plan.js";
 import {
@@ -18,6 +23,7 @@ import {
   hasReleaseStateChangeAtHead,
   readExternalReleaseTargets,
   readPendingReleaseTargets,
+  readReleaseIntents,
 } from "./state.js";
 import { releaseTargetHandoff } from "./targets.js";
 
@@ -69,10 +75,22 @@ export async function runDirectRelease(
 ): Promise<RunReleaseResult | { action: "noop"; message: string }> {
   const releaseContext =
     isReleaseCommitMessage(git(cwd, "log", "-1", "--pretty=%B")) ||
-    hasReleaseStateChangeAtHead(cwd);
+    hasReleaseStateChangeAtHead(cwd) ||
+    hasReleaseRecoveryAtHead(cwd);
   if (!releaseContext) {
     const external = hasExternalReleaseMode(loadConfig(cwd).config);
     const pending = hasFullyUntaggedPendingRelease(cwd);
+    if (pending) {
+      failOnStaleReleases(
+        findStaleReleases(
+          cwd,
+          readReleaseIntents(cwd, readPendingReleaseTargets(cwd)),
+          {
+            retryAt: git(cwd, "rev-parse", "HEAD"),
+          },
+        ),
+      );
+    }
     if (
       external &&
       !pending &&

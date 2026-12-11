@@ -215,6 +215,7 @@ export function renderReleaseNotesSection(
     highlights?: string;
     tagPrefix?: string;
     headerLabel?: string;
+    date?: string;
   },
   options: {
     includeFooter?: boolean;
@@ -223,9 +224,10 @@ export function renderReleaseNotesSection(
   const repoUrl = resolveRepositoryWebBaseUrl(input.cwd ?? process.cwd());
   const headerLabel = input.headerLabel ?? input.nextVersion;
   const versionPrefix = input.tagPrefix ? `${input.tagPrefix}-v` : "v";
+  const date = input.date ?? formatDate();
   const header = repoUrl
-    ? `## [${headerLabel}](${repoUrl}/compare/${versionPrefix}${input.currentVersion}...${versionPrefix}${input.nextVersion}) (${formatDate()})`
-    : `## ${headerLabel} (${formatDate()})`;
+    ? `## [${headerLabel}](${repoUrl}/compare/${versionPrefix}${input.currentVersion}...${versionPrefix}${input.nextVersion}) (${date})`
+    : `## ${headerLabel} (${date})`;
   const grouped = groupCommitLines(input.commits, repoUrl);
 
   const sections: string[] = [];
@@ -291,6 +293,7 @@ export function renderReleasePlanChangelog(
     includeFooter?: boolean;
     cwd?: string;
     highlights?: string;
+    date?: string;
   } = {},
 ): string {
   // Root's changelog describes root's own release, so it must be driven by the
@@ -307,7 +310,7 @@ export function renderReleasePlanChangelog(
       packageName: plan.packageName,
       nextVersion: root.nextVersion,
       commits: dedupedCommits,
-      cwd: process.cwd(),
+      cwd: options.cwd,
       highlights: options.highlights,
     });
   }
@@ -320,6 +323,7 @@ export function renderReleasePlanChangelog(
       dependencies: resolvePackageDependencies(plan, "."),
       highlights: options.highlights,
       headerLabel: options.headerLabel,
+      date: options.date,
     },
     {
       includeFooter: options.includeFooter,

@@ -31,7 +31,7 @@ workflows.
 
 ## Trunk-based development support
 
-- [ ] Detect stale release plans before tagging merged release PRs. If a
+- [x] Detect stale release plans before tagging merged release PRs. If a
       releasable commit lands after the PR is generated, the tag can include
       that commit while the changelog or generated artifacts omit it. Later
       releases then skip the commit because it precedes the tag. Validate the

@@ -12,6 +12,7 @@ export interface ReleaseTargetInput {
 }
 
 export interface ReleaseExecutionContext {
+  sha?: string;
   createReleaseMetadata: (
     input: ReleaseTargetInput,
   ) => Promise<VersionaryScmReleaseMetadataResult>;
@@ -65,7 +66,11 @@ function readRemoteTagSha(cwd: string, tag: string): string | null {
   }
 }
 
-function createTagWithRecovery(cwd: string, tag: string): TagStepResult {
+function createTagWithRecovery(
+  cwd: string,
+  tag: string,
+  sha?: string,
+): TagStepResult {
   const localTag = execFileSync("git", ["tag", "--list", tag], {
     cwd,
     encoding: "utf8",
@@ -88,7 +93,7 @@ function createTagWithRecovery(cwd: string, tag: string): TagStepResult {
   }
 
   try {
-    execFileSync("git", ["tag", tag], {
+    execFileSync("git", ["tag", tag, ...(sha ? [sha] : [])], {
       cwd,
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -130,7 +135,7 @@ export async function executeIdempotentReleaseTarget(
   target: ReleaseTargetInput,
   context: ReleaseExecutionContext,
 ): Promise<ReleaseTargetOutcome> {
-  const tagStatus = createTagWithRecovery(cwd, target.tag);
+  const tagStatus = createTagWithRecovery(cwd, target.tag, context.sha);
 
   const metadata = await context.createReleaseMetadata(target);
   const metadataStatus = metadata.status ?? "created";

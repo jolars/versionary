@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "../config/load-config.js";
+import { gitText } from "../git/worktree.js";
 import { getScmClient } from "../scm/client.js";
 import {
   resolvePackageStrategyContext,
@@ -10,6 +11,13 @@ import {
 import { resolveVersionStrategy } from "../strategy/resolve.js";
 import type { VersionaryConfig } from "../types/config.js";
 import type { VersionaryPluginContext } from "../types/plugins.js";
+import {
+  failOnStaleReleases,
+  findStaleReleases,
+  groupReleaseIntents,
+  releaseRecoveryPaths,
+  resolveIntentTagSha,
+} from "./freshness.js";
 import { hasManagedReleaseMode, resolveTargetReleaseMode } from "./mode.js";
 import { getChangelogDefaults } from "./plan.js";
 import { isReleaseCommitMessage } from "./pr.js";
@@ -21,6 +29,7 @@ import {
   readExternalReleaseWaitPaths,
   readPendingReleaseTargets,
   readRecordedPendingReleaseTargets,
+  readReleaseIntents,
 } from "./state.js";
 import { releaseTargetHandoff } from "./targets.js";
 
@@ -143,13 +152,16 @@ function readReleaseNotes(
   version: string,
   changelogFile: string,
   changelogFormat: "markdown-changelog" | "r-news",
+  sha?: string,
 ): string {
-  const changelogPath = path.join(cwd, changelogFile);
-  if (!fs.existsSync(changelogPath)) {
+  let content: string;
+  try {
+    content = sha
+      ? gitText(cwd, "show", `${sha}:./${changelogFile.replaceAll("\\", "/")}`)
+      : fs.readFileSync(path.join(cwd, changelogFile), "utf8");
+  } catch {
     return `Automated release for v${version}`;
   }
-
-  const content = fs.readFileSync(changelogPath, "utf8");
   const notes = extractReleaseNotes(content, version, changelogFormat);
   return notes.length > 0 ? notes : `Automated release for v${version}`;
 }
@@ -219,6 +231,18 @@ function resolveTargetChangelogFormat(
     defaultChangelogFormat: packageStrategy.getDefaultChangelogFormat?.(),
   });
   return changelogFormat;
+}
+
+function getTargetChangelog(config: VersionaryConfig, targetPath: string) {
+  const strategy = resolveVersionStrategy(config);
+  const { changelogFile } = getChangelogDefaults({
+    ...config,
+    defaultChangelogFormat: strategy.getDefaultChangelogFormat?.(),
+  });
+  return {
+    file: resolveTargetChangelogFile(config, changelogFile, targetPath),
+    format: resolveTargetChangelogFormat(config, targetPath),
+  };
 }
 
 export async function runRelease(cwd = process.cwd()): Promise<string> {
@@ -294,32 +318,32 @@ export function describeExternalRelease(
       reason: "No untagged external release targets found.",
     };
   }
+  failOnStaleReleases(
+    findStaleReleases(
+      cwd,
+      readReleaseIntents(cwd, readPendingReleaseTargets(cwd)),
+      { paths: new Set(targets.map(({ path }) => path)) },
+    ),
+  );
   const head = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd,
     encoding: "utf8",
   }).trim();
-  const strategy = resolveVersionStrategy(config);
-  const { changelogFile } = getChangelogDefaults({
-    ...config,
-    defaultChangelogFormat: strategy.getDefaultChangelogFormat?.(),
-  });
   const releaseTargets = releaseTargetHandoff(targets, options.logger).map(
     (target) => {
-      const file = resolveTargetChangelogFile(
-        config,
-        changelogFile,
-        target.path,
+      const reviewed =
+        target.sha === head ? config : loadConfig(cwd, target.sha).config;
+      const { file, format } = getTargetChangelog(reviewed, target.path);
+      const content = execFileSync(
+        "git",
+        ["show", `${target.sha}:./${file.replaceAll("\\", "/")}`],
+        {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        },
       );
-      const content = execFileSync("git", ["show", `${target.sha}:${file}`], {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const notes = extractReleaseNotes(
-        content,
-        target.version,
-        resolveTargetChangelogFormat(config, target.path),
-      );
+      const notes = extractReleaseNotes(content, target.version, format);
       if (!notes) {
         throw new Error(
           `No release notes for ${target.tag} in ${file} at ${target.sha}. Correct the release PR before handing it to external tooling.`,
@@ -378,10 +402,20 @@ export async function runReleaseDetailed(
             releaseReady: false,
           }
         : {};
+  const head = gitText(cwd, "rev-parse", "HEAD");
+  const pending = readPendingReleaseTargets(cwd);
+  const intents = readReleaseIntents(
+    cwd,
+    pending.length ? pending : readRecordedPendingReleaseTargets(cwd),
+  );
+  const retryPaths = intents.some(({ sha }) => sha !== head)
+    ? releaseRecoveryPaths(cwd, head, intents)
+    : undefined;
   const commitMessage = getHeadCommitMessage(cwd);
   if (
     !isReleaseCommitMessage(commitMessage) &&
-    !hasReleaseStateChangeAtHead(cwd)
+    !hasReleaseStateChangeAtHead(cwd) &&
+    !retryPaths?.size
   ) {
     return {
       action: "release-skipped",
@@ -390,10 +424,6 @@ export async function runReleaseDetailed(
   }
 
   const strategy = resolveVersionStrategy(loaded.config);
-  const { changelogFile } = getChangelogDefaults({
-    ...loaded.config,
-    defaultChangelogFormat: strategy.getDefaultChangelogFormat?.(),
-  });
   const referenceCommentMode =
     loaded.config["release-reference-comments"] ?? "off";
   const releaseTargets = readPendingReleaseTargets(cwd).filter(managed);
@@ -436,6 +466,29 @@ export async function runReleaseDetailed(
           },
         ];
   const releaseTargetPlan = releaseTargetHandoff(targets, options.logger);
+  const committed = new Set(intents.map(({ target }) => target.path));
+  const uncommitted = releaseTargets.filter(({ path }) => !committed.has(path));
+  if (uncommitted.length) {
+    throw new Error(
+      `Release state for ${uncommitted.map(({ tag }) => tag).join(", ")} must be committed before publishing. Check out the merged release PR and retry.`,
+    );
+  }
+  failOnStaleReleases(
+    findStaleReleases(cwd, intents, {
+      paths: new Set(targets.map(({ path }) => path)),
+      retryAt: retryPaths?.size ? head : undefined,
+      retryPaths,
+    }),
+  );
+  const shaByPath = new Map(
+    groupReleaseIntents(intents).flatMap((cohort) => {
+      const retryAt = cohort.some(({ target }) => retryPaths?.has(target.path))
+        ? head
+        : undefined;
+      const sha = resolveIntentTagSha(loaded.config, cohort, retryAt);
+      return cohort.map(({ target }) => [target.path, sha] as const);
+    }),
+  );
 
   if (options["dry-run"]) {
     const targetList = targets.map(
@@ -469,20 +522,23 @@ export async function runReleaseDetailed(
     references: number[];
   }[] = [];
   for (const target of targets) {
-    const targetChangelogFile = resolveTargetChangelogFile(
-      loaded.config,
-      changelogFile,
-      target.path,
-    );
-    const targetChangelogFormat = resolveTargetChangelogFormat(
-      loaded.config,
-      target.path,
-    );
+    const sha = shaByPath.get(target.path);
+    const notesSha =
+      sha && hasLocalTag(cwd, target.tag)
+        ? `refs/tags/${target.tag}^{commit}`
+        : sha;
+    const reviewed =
+      notesSha && notesSha !== head
+        ? loadConfig(cwd, notesSha).config
+        : loaded.config;
+    const { file: targetChangelogFile, format: targetChangelogFormat } =
+      getTargetChangelog(reviewed, target.path);
     const releaseNotes = readReleaseNotes(
       cwd,
       target.version,
       targetChangelogFile,
       targetChangelogFormat,
+      notesSha,
     );
     const references = extractClosingReferencesFromNotes(releaseNotes);
     const outcome = await executeIdempotentReleaseTarget(
@@ -497,6 +553,7 @@ export async function runReleaseDetailed(
           : "false",
       },
       {
+        sha,
         createReleaseMetadata: (input) =>
           scmClient.createReleaseMetadata(input, {
             cwd,

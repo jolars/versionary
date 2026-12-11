@@ -7,17 +7,26 @@ import { type CiDecision, evaluateCi } from "../ci.js";
 import { writeCommitOverride } from "../config/commit-overrides.js";
 import { loadConfig } from "../config/load-config.js";
 import { resolveCommitSha } from "../git/commit-overrides.js";
+import { gitText } from "../git/worktree.js";
 import {
   prependChangelog,
   renderReleasePlanChangelog,
 } from "../release/changelog.js";
 import { runDirectRelease } from "../release/direct.js";
-import { hasExternalReleaseMode } from "../release/mode.js";
+import {
+  findStaleReleases,
+  hasReleaseRecoveryAtHead,
+} from "../release/freshness.js";
+import {
+  hasExternalReleaseMode,
+  resolveTargetReleaseMode,
+} from "../release/mode.js";
 import { createReleasePlan, type ReleasePlan } from "../release/plan.js";
 import {
   closeStaleReviewRequestIfExists,
   isReleaseCommitMessage,
   openOrUpdateReviewRequest,
+  prepareCorrectiveReleasePr,
   preparePendingReleasePr,
   preparePendingSeparateReleasePrs,
   prepareReleasePr,
@@ -35,8 +44,11 @@ import {
 } from "../release/release.js";
 import {
   hasFullyUntaggedPendingRelease,
+  hasLocalTag,
   hasReleaseStateChangeAtHead,
+  readExternalReleaseWaitPaths,
   readPendingReleaseTargets,
+  readReleaseIntents,
 } from "../release/state.js";
 import { verifyProject } from "../release/verify-project.js";
 import type { VersionaryCommitOverride } from "../types/config.js";
@@ -292,6 +304,56 @@ async function recoverPendingReleaseIfNeeded(
 ): Promise<boolean> {
   const cwd = process.cwd();
   const loaded = loadConfig(cwd);
+  const pending = readPendingReleaseTargets(cwd);
+  const intents = readReleaseIntents(cwd, pending);
+  let stale = findStaleReleases(cwd, intents);
+  if (stale.length === 0 && intents.length > 0) {
+    const waiting = readExternalReleaseWaitPaths(cwd);
+    const managed = pending.filter(
+      (target) =>
+        resolveTargetReleaseMode(loaded.config, target.path) === "versionary" &&
+        !waiting.has(target.path) &&
+        !hasLocalTag(cwd, target.tag),
+    );
+    if (managed.length > 0) {
+      stale = findStaleReleases(cwd, intents, {
+        paths: new Set(managed.map(({ path }) => path)),
+        retryAt: gitText(cwd, "rev-parse", "HEAD"),
+      });
+    }
+  }
+  if (stale.length > 0) {
+    const candidate = prepareCorrectiveReleasePr(
+      cwd,
+      stale.flatMap(({ intents }) => intents),
+      { logger, "dry-run": flags["dry-run"] },
+    );
+    const reviewRequests = await reconcileSeparateReviewRequests(
+      cwd,
+      [candidate],
+      {
+        logger,
+        "dry-run": flags["dry-run"],
+        recovered: true,
+      },
+    );
+    const action = flags["dry-run"]
+      ? "pr-dry-run"
+      : reviewRequests.some((request) => request.status === "recovered")
+        ? "pr-prepared"
+        : "pr-up-to-date";
+    const message = flags["dry-run"]
+      ? `Dry run: would prepare corrective release PR on ${candidate.branch}.`
+      : action === "pr-prepared"
+        ? `Prepared corrective release PR on ${candidate.branch}.`
+        : `Corrective release PR on ${candidate.branch} is already up to date.`;
+    if (flags.json) {
+      emitJson(reviewResultPayload(action, message, reviewRequests));
+    } else {
+      printReviewResults(message, reviewRequests);
+    }
+    return true;
+  }
   if (
     hasExternalReleaseMode(loaded.config) &&
     !hasFullyUntaggedPendingRelease(cwd) &&
@@ -437,7 +499,7 @@ async function main(): Promise<number> {
   const [, , command, ...args] = process.argv;
   const flags = parseFlags(args);
   if (
-    (command === "run" || command === "pr") &&
+    command === "run" &&
     hasExternalReleaseMode(loadConfig(process.cwd()).config)
   ) {
     // Preparing a PR can check out its branch; only hand off already-merged intent.
@@ -508,7 +570,8 @@ async function main(): Promise<number> {
 
     if (
       isReleaseCommitMessage(commitMessage) ||
-      hasReleaseStateChangeAtHead(process.cwd())
+      hasReleaseStateChangeAtHead(process.cwd()) ||
+      hasReleaseRecoveryAtHead(process.cwd())
     ) {
       const release = await runReleaseDetailed(process.cwd(), {
         logger,

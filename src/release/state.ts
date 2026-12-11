@@ -3,18 +3,21 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "../config/load-config.js";
+import { gitText } from "../git/worktree.js";
 import { resolveTargetReleaseMode } from "./mode.js";
 
 const MANIFEST_VERSION_KEY = "manifest-version";
 const BASELINE_SHA_KEY = "baseline-sha";
 const RELEASE_TARGETS_KEY = "release-targets";
 const PENDING_RELEASE_TARGETS_KEY = "pending-release-targets";
+const REPLACES_KEY = "replaces";
 
 interface SimpleStateFile {
   [MANIFEST_VERSION_KEY]?: number;
   [BASELINE_SHA_KEY]?: string;
   [RELEASE_TARGETS_KEY]?: ReleaseTargetState[];
   [PENDING_RELEASE_TARGETS_KEY]?: ReleaseTargetState[];
+  [REPLACES_KEY]?: string[];
 }
 
 interface PackageStateFile {
@@ -23,6 +26,7 @@ interface PackageStateFile {
   [BASELINE_SHA_KEY]: string;
   "release-target": ReleaseTargetState;
   "release-branch": string;
+  [REPLACES_KEY]?: string[];
 }
 
 export interface ReleaseTargetState {
@@ -35,6 +39,34 @@ export interface ReleaseTargetState {
 export interface PendingReleaseCohort {
   branch: string;
   targets: ReleaseTargetState[];
+}
+
+export interface ReleaseIntent {
+  target: ReleaseTargetState;
+  sha: string;
+  baselineSha?: string;
+  branch: string;
+  replaces: string[];
+}
+
+function validateReplaces(
+  state: Record<string, unknown>,
+  filePath: string,
+): void {
+  const replaces = state[REPLACES_KEY];
+  if (
+    replaces !== undefined &&
+    (!Array.isArray(replaces) ||
+      replaces.some(
+        (sha) =>
+          typeof sha !== "string" ||
+          !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha),
+      ))
+  ) {
+    throw new Error(
+      `Invalid release state at ${filePath}: replaces must contain full commit SHAs.`,
+    );
+  }
 }
 
 function parseStateFile(raw: string, filePath: string): SimpleStateFile {
@@ -71,6 +103,7 @@ function parseStateFile(raw: string, filePath: string): SimpleStateFile {
     PENDING_RELEASE_TARGETS_KEY,
     filePath,
   );
+  validateReplaces(manifest, filePath);
   return manifest as SimpleStateFile;
 }
 
@@ -172,6 +205,7 @@ function parsePackageStateFile(
     );
   }
   validateReleaseTargets([state["release-target"]], "release-target", filePath);
+  validateReplaces(state, filePath);
   const target = state["release-target"] as ReleaseTargetState;
   if (target.path !== state.path) {
     throw new Error(
@@ -181,7 +215,9 @@ function parsePackageStateFile(
   return state as unknown as PackageStateFile;
 }
 
-function readPackageStates(cwd: string): PackageStateFile[] {
+function readPackageStates(
+  cwd: string,
+): (PackageStateFile & { filePath: string })[] {
   const directory = getPackageStateDirectory(cwd);
   if (!fs.existsSync(directory)) {
     return [];
@@ -191,7 +227,10 @@ function readPackageStates(cwd: string): PackageStateFile[] {
     .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
     .map((entry) => {
       const filePath = path.join(directory, entry.name);
-      return parsePackageStateFile(fs.readFileSync(filePath, "utf8"), filePath);
+      return {
+        ...parsePackageStateFile(fs.readFileSync(filePath, "utf8"), filePath),
+        filePath,
+      };
     })
     .sort((a, b) => a.path.localeCompare(b.path));
 }
@@ -269,69 +308,122 @@ export function readExternalReleaseWaitPaths(cwd = process.cwd()): Set<string> {
   return waiting;
 }
 
-export function readExternalReleaseTargets(
-  cwd = process.cwd(),
-): (ReleaseTargetState & { sha: string })[] {
-  return readPendingExternalReleaseTargets(cwd).map((target) => {
-    const sidecar = path.join(
-      getPackageStateDirectory(cwd),
-      packageStateFileName(target.path),
-    );
-    const statePath = fs.existsSync(sidecar)
-      ? sidecar
-      : getBaselineStatePath(cwd);
-    const relativePath = path.relative(cwd, statePath);
-    const identity = (raw: string): string | null => {
-      const state = fs.existsSync(sidecar)
-        ? parsePackageStateFile(raw, statePath)
-        : parseStateFile(raw, statePath);
+export function readReleaseIntents(
+  cwd: string,
+  targets: ReleaseTargetState[],
+): ReleaseIntent[] {
+  if (targets.length === 0) return [];
+  const { config } = loadConfig(cwd);
+  const packageStates = new Map(
+    readPackageStates(cwd).map((state) => [state.path, state]),
+  );
+  const manifestPath = getBaselineStatePath(cwd);
+  const history = new Map<
+    string,
+    {
+      commits: string[];
+      states: Map<string, SimpleStateFile | PackageStateFile>;
+    }
+  >();
+  const intents: ReleaseIntent[] = [];
+  for (const target of targets) {
+    const sidecar = packageStates.get(target.path);
+    const filePath = sidecar?.filePath ?? manifestPath;
+    if (!fs.existsSync(filePath)) continue;
+    const relativePath = path.relative(cwd, filePath);
+    const parse = (raw: string) =>
+      sidecar
+        ? parsePackageStateFile(raw, filePath)
+        : parseStateFile(raw, filePath);
+    const current = sidecar ?? parse(fs.readFileSync(filePath, "utf8"));
+    const identity = (state: SimpleStateFile | PackageStateFile): string => {
       const recorded =
         "release-target" in state
           ? state["release-target"]
           : state[PENDING_RELEASE_TARGETS_KEY]?.find(
               (entry) => entry.path === target.path,
             );
-      return recorded
-        ? JSON.stringify([
-            state[BASELINE_SHA_KEY],
-            recorded.path,
-            recorded.version,
-            recorded.tag,
-          ])
-        : null;
+      return JSON.stringify([
+        state[BASELINE_SHA_KEY],
+        state[REPLACES_KEY] ?? [],
+        recorded?.path,
+        recorded?.tag,
+        recorded?.version,
+        [...(recorded?.dependencies ?? [])].sort(),
+      ]);
     };
-    const expected = identity(fs.readFileSync(statePath, "utf8"));
-    // Walk the current intent back to its introduction on trunk. Formatting
-    // release state after merging must not move an in-flight registration.
-    const commits = execFileSync(
-      "git",
-      ["log", "--first-parent", "--format=%H", "--", relativePath],
-      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    )
-      .trim()
-      .split("\n")
-      .filter(Boolean);
-    let sha = "";
-    for (const commit of commits) {
-      let raw: string;
-      try {
-        raw = execFileSync("git", ["show", `${commit}:${relativePath}`], {
+    const expected = identity(current);
+    let versions = history.get(filePath);
+    if (!versions) {
+      versions = {
+        commits: gitText(
           cwd,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-      } catch {
-        break;
-      }
-      if (identity(raw) !== expected) break;
-      sha = commit;
+          "log",
+          "--first-parent",
+          "--format=%H",
+          "--",
+          relativePath,
+        )
+          .split("\n")
+          .filter(Boolean),
+        states: new Map(),
+      };
+      history.set(filePath, versions);
     }
-    if (!sha) {
+    let sha: string | undefined;
+    for (const revision of versions.commits) {
+      let state = versions.states.get(revision);
+      if (!state) {
+        let raw: string;
+        try {
+          raw = gitText(
+            cwd,
+            "show",
+            `${revision}:./${relativePath.replaceAll("\\", "/")}`,
+          );
+        } catch {
+          break;
+        }
+        state = parse(raw);
+        versions.states.set(revision, state);
+      }
+      if (identity(state) !== expected) break;
+      sha = revision;
+    }
+    if (sha) {
+      intents.push({
+        target,
+        sha,
+        baselineSha: current[BASELINE_SHA_KEY],
+        branch:
+          sidecar?.["release-branch"] ??
+          config["release-branch"] ??
+          "versionary/release",
+        replaces: current[REPLACES_KEY] ?? [],
+      });
+    }
+  }
+  return intents;
+}
+
+export function readExternalReleaseTargets(
+  cwd = process.cwd(),
+): (ReleaseTargetState & { sha: string })[] {
+  const targets = readPendingExternalReleaseTargets(cwd);
+  const intents = new Map(
+    readReleaseIntents(cwd, targets).map((intent) => [
+      intent.target.path,
+      intent,
+    ]),
+  );
+  return targets.map((target) => {
+    const intent = intents.get(target.path);
+    if (!intent) {
       throw new Error(
         `External release ${target.tag} requires committed release state. Merge the release PR before requesting registration.`,
       );
     }
-    return { ...target, sha };
+    return { ...target, sha: intent.sha };
   });
 }
 
@@ -483,6 +575,7 @@ export function writePackageReleaseState(
   baselineSha: string,
   releaseTargets: ReleaseTargetState[],
   branch: string,
+  replaces: string[] = [],
 ): string[] {
   const directory = getPackageStateDirectory(cwd);
   fs.mkdirSync(directory, { recursive: true });
@@ -495,6 +588,7 @@ export function writePackageReleaseState(
       [BASELINE_SHA_KEY]: baselineSha,
       "release-target": target,
       "release-branch": branch,
+      ...(replaces.length ? { [REPLACES_KEY]: replaces } : {}),
     };
     fs.writeFileSync(filePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
     written.push(path.relative(cwd, filePath));
@@ -504,10 +598,19 @@ export function writePackageReleaseState(
 
 export function hasReleaseStateChangeAtHead(cwd = process.cwd()): boolean {
   const relativeDirectory = path.relative(cwd, getPackageStateDirectory(cwd));
+  const relativeManifest = path.relative(cwd, getBaselineStatePath(cwd));
   try {
     const changed = execFileSync(
       "git",
-      ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD^", "HEAD"],
+      [
+        "diff-tree",
+        "--relative",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "HEAD^",
+        "HEAD",
+      ],
       {
         cwd,
         encoding: "utf8",
@@ -517,12 +620,24 @@ export function hasReleaseStateChangeAtHead(cwd = process.cwd()): boolean {
       .split("\n")
       .map((entry) => entry.trim())
       .filter(Boolean);
-    return changed.some(
-      (entry) =>
-        entry === relativeDirectory ||
-        entry.startsWith(`${relativeDirectory}${path.sep}`) ||
-        entry.startsWith(`${relativeDirectory}/`),
+    if (
+      changed.some(
+        (entry) =>
+          entry === relativeDirectory ||
+          entry.startsWith(`${relativeDirectory}${path.sep}`) ||
+          entry.startsWith(`${relativeDirectory}/`),
+      )
+    )
+      return true;
+    if (!changed.includes(relativeManifest)) return false;
+    const head = gitText(cwd, "rev-parse", "HEAD");
+    const { config } = loadConfig(cwd);
+    const targets = readRecordedPendingReleaseTargets(cwd).filter(
+      (target) =>
+        resolveTargetReleaseMode(config, target.path) === "versionary" ||
+        !hasLocalTag(cwd, target.tag),
     );
+    return readReleaseIntents(cwd, targets).some(({ sha }) => sha === head);
   } catch {
     return false;
   }
@@ -532,6 +647,7 @@ export function writeBaselineSha(
   cwd = process.cwd(),
   sha?: string,
   releaseTargets?: ReleaseTargetState[],
+  replaces: string[] = [],
 ): string[] {
   const baselineShaValue =
     sha ??
@@ -568,6 +684,7 @@ export function writeBaselineSha(
     [BASELINE_SHA_KEY]: baselineShaValue,
     [RELEASE_TARGETS_KEY]: nextTargets,
     [PENDING_RELEASE_TARGETS_KEY]: nextPending,
+    ...(replaces.length ? { [REPLACES_KEY]: replaces } : {}),
   };
   fs.writeFileSync(filePath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
   const written = [path.relative(cwd, filePath)];
@@ -581,6 +698,7 @@ export function writeBaselineSha(
         baselineShaValue,
         releaseTargets,
         loadConfig(cwd).config["release-branch"] ?? "versionary/release",
+        replaces,
       ),
     );
   }

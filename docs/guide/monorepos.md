@@ -70,6 +70,8 @@ After one package PR merges, the same `versionary run` publishes its untagged
 targets and rebases the remaining package PRs onto the new trunk state. Stale
 cohort PRs are closed. If several package PRs merge before the workflow runs,
 all fully untagged cohorts present in the merged state are published together.
+Each cohort is checked and tagged at its own merge commit.
+Build and publish each package from its release tag.
 
 `separate-release-prs` requires a non-empty `packages` map and cannot be used
 with fixed monorepo mode or `review-mode: "direct"`.

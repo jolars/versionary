@@ -120,7 +120,10 @@ function getNormalizedPackages(
 
 export function createReleasePlan(
   cwd = process.cwd(),
-  options: { commitOverrides?: Record<string, VersionaryCommitOverride> } = {},
+  options: {
+    commitOverrides?: Record<string, VersionaryCommitOverride>;
+    ignoredCommits?: ReadonlySet<string>;
+  } = {},
 ): ReleasePlan {
   const loaded = loadConfig(cwd);
   const overrides = resolveCommitOverrides(
@@ -217,6 +220,11 @@ export function createReleasePlan(
           : (releaseTargetByPath.get(pkg.path)?.tag ?? baselineSha),
         pkg.path,
         excludePaths,
+      );
+    }
+    if (options.ignoredCommits) {
+      parsedCommits = parsedCommits.filter(
+        (commit) => !options.ignoredCommits?.has(commit.hash),
       );
     }
     for (const commit of parsedCommits) {

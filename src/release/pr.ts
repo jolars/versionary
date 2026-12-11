@@ -7,6 +7,11 @@ import { loadConfig } from "../config/load-config.js";
 import type { ParsedCommit } from "../git/commits.js";
 import { ensureGitIdentity } from "../git/identity.js";
 import { redactCredentials } from "../git/redact.js";
+import {
+  gitText,
+  undoReleaseChanges,
+  withTemporaryWorktree,
+} from "../git/worktree.js";
 import { getScmClient } from "../scm/client.js";
 import {
   resolvePackageStrategyContext,
@@ -45,6 +50,8 @@ import {
 } from "./plan.js";
 import {
   hasFullyUntaggedPendingRelease,
+  hasLocalTag,
+  type ReleaseIntent,
   type ReleaseTargetState,
   readPendingReleaseCohorts,
   writeBaselineSha,
@@ -331,7 +338,7 @@ function buildPackageReleaseMetadata(
   return metadataByPath;
 }
 
-function formatReleaseCommitTitle(
+export function formatReleaseCommitTitle(
   releaseTargets: ReleaseTargetState[],
 ): string {
   if (releaseTargets.length === 0) {
@@ -342,6 +349,13 @@ function formatReleaseCommitTitle(
     return `chore(release): ${tags[0]}`;
   }
   return `chore(release): ${tags[0]} (+${tags.length - 1} more)`;
+}
+
+function recoveryCommitBody(targets: ReleaseTargetState[]): string {
+  return [
+    VERSIONARY_RELEASE_TRAILER,
+    ...targets.map(({ tag }) => `Versionary-Recovery-Tag: ${tag}`),
+  ].join("\n");
 }
 
 export interface PendingReleasePrResult {
@@ -415,14 +429,16 @@ export function preparePendingReleasePr(
   ensureGitIdentity(cwd);
   execFileSync(
     "git",
-    ["commit", "--allow-empty", "-m", title, "-m", VERSIONARY_RELEASE_TRAILER],
+    ["commit", "--allow-empty", "-m", title, "-m", recoveryCommitBody(targets)],
     { cwd, stdio: ["ignore", "pipe", "ignore"] },
   );
 
   const updated =
     !remoteReleaseRef ||
     getFirstParent(cwd, remoteReleaseRef) !== releaseBaselineSha ||
-    getCommitSubject(cwd, remoteReleaseRef) !== title;
+    getCommitSubject(cwd, remoteReleaseRef) !== title ||
+    gitText(cwd, "show", "-s", "--format=%b", remoteReleaseRef) !==
+      recoveryCommitBody(targets);
 
   return {
     branch,
@@ -504,14 +520,16 @@ export function preparePendingSeparateReleasePrs(
           "-m",
           candidate.title,
           "-m",
-          VERSIONARY_RELEASE_TRAILER,
+          recoveryCommitBody(candidate.targets),
         ],
         { cwd: worktree, stdio: ["ignore", "pipe", "ignore"] },
       );
       candidate.updated =
         !remoteRef ||
         getFirstParent(worktree, remoteRef) !== baselineSha ||
-        getCommitSubject(worktree, remoteRef) !== candidate.title;
+        getCommitSubject(worktree, remoteRef) !== candidate.title ||
+        gitText(worktree, "show", "-s", "--format=%b", remoteRef) !==
+          recoveryCommitBody(candidate.targets);
       resetTemporaryWorktree(worktree, baselineSha);
     }
     return candidates;
@@ -553,7 +571,6 @@ export function prepareReleasePr(
   highlights: string;
 } {
   const plan = createReleasePlan(cwd);
-  const loaded = loadConfig(cwd);
   if (!plan.nextVersion) {
     throw new Error(
       "No releasable commits found. Nothing to open a release PR for.",
@@ -566,165 +583,13 @@ export function prepareReleasePr(
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
-  const finalizeContext: StrategyFinalizeContext = {
-    releaseCommitSha: releaseBaselineSha,
-    releaseDate: resolveCommitDate(cwd, releaseBaselineSha),
-  };
-
-  const updatedVersionFiles: string[] = [];
-  const writesByStrategy = new Map<
-    string,
-    {
-      strategy: VersionStrategy;
-      writes: StrategyVersionWriteContext[];
-    }
-  >();
-  const addStrategyWrite = (
-    strategy: VersionStrategy,
-    write: StrategyVersionWriteContext,
-  ): void => {
-    const existing = writesByStrategy.get(strategy.name);
-    if (existing) {
-      existing.writes.push(write);
-      return;
-    }
-    writesByStrategy.set(strategy.name, {
-      strategy,
-      writes: [write],
-    });
-  };
-  const versionTargets =
-    plan.packages && plan.packages.length > 0
-      ? plan.packages
-      : [
-          {
-            path: ".",
-            releaseType: plan.releaseType,
-            currentVersion: plan.currentVersion,
-            nextVersion: plan.nextVersion,
-            commits: plan.commits,
-          },
-        ];
-  for (const packagePlan of versionTargets) {
-    if (!packagePlan.nextVersion) {
-      continue;
-    }
-    const packageConfig = loaded.config.packages?.[packagePlan.path] ?? {};
-    const packageContext = resolvePackageStrategyContext(
-      loaded.config,
-      packagePlan.path,
-      packageConfig,
-    );
-    const packageUpdated = packageContext.strategy.writeVersion(
-      cwd,
-      packageContext.config,
-      packagePlan.nextVersion,
-    );
-    updatedVersionFiles.push(...packageUpdated);
-    addStrategyWrite(packageContext.strategy, {
-      packagePath: packagePlan.path,
-      versionFile: packageContext.versionFile,
-      version: packagePlan.nextVersion,
-    });
-  }
-  for (const strategyGroup of writesByStrategy.values()) {
-    updatedVersionFiles.push(
-      ...(strategyGroup.strategy.finalizeVersionWrites?.(
-        cwd,
-        strategyGroup.writes,
-        finalizeContext,
-      ) ?? []),
-    );
-  }
-  const updatedArtifactFiles = applyConfiguredArtifactRules(
-    cwd,
-    loaded.config,
-    plan,
-    finalizeContext.releaseDate,
-  );
-  const packageReleaseMetadata = buildPackageReleaseMetadata(
-    cwd,
-    plan,
-    loaded.config,
-  );
-  const highlightsResult = resolveReleaseHighlights(
-    cwd,
-    plan.changelogFile,
-    plan.changelogFormat,
-  );
-  const highlights = highlightsResult.highlights;
-  const section = renderReleasePlanChangelog(plan, { highlights, cwd });
-  const updatedChangelogFiles: string[] = [];
-  // An empty section means root itself is not releasing, only siblings are.
-  // Writing then would leave a bare heading behind and, worse, strip the
-  // manual-notes block that nothing has folded in yet.
-  if (section.length > 0) {
-    prependChangelog(cwd, plan.changelogFile, section, plan.changelogFormat);
-    updatedChangelogFiles.push(plan.changelogFile);
-  }
-  for (const packagePlan of plan.packages ?? []) {
-    if (!packagePlan.nextVersion || packagePlan.path === ".") {
-      continue;
-    }
-    const packageConfig = loaded.config.packages?.[packagePlan.path] ?? {};
-    const packageContext = resolvePackageStrategyContext(
-      loaded.config,
-      packagePlan.path,
-      packageConfig,
-    );
-    const {
-      changelogFile: packageChangelogFile,
-      changelogFormat: packageChangelogFormat,
-    } = getChangelogDefaults({
-      "release-type":
-        packageConfig["release-type"] ?? loaded.config["release-type"],
-      "changelog-file":
-        packageConfig["changelog-file"] ?? loaded.config["changelog-file"],
-      "changelog-format":
-        packageConfig["changelog-format"] ?? loaded.config["changelog-format"],
-      defaultChangelogFormat:
-        packageContext.strategy.getDefaultChangelogFormat?.(),
-    });
-    const packageMetadata = packageReleaseMetadata[packagePlan.path];
-    if (!packageMetadata) {
-      continue;
-    }
-    const packageChangelogPath = path.posix.join(
-      packagePlan.path,
-      packageChangelogFile,
-    );
-    const packageHighlights = readChangelogHighlights(
-      cwd,
-      packageChangelogPath,
-      packageChangelogFormat,
-    );
-    const packageSection =
-      packageChangelogFormat === "r-news"
-        ? renderRNewsReleaseNotes({
-            packageName: packageMetadata.packageName,
-            nextVersion: packagePlan.nextVersion,
-            commits: packagePlan.commits,
-            cwd,
-            highlights: packageHighlights,
-          })
-        : renderReleaseNotesSection({
-            currentVersion: packagePlan.currentVersion,
-            nextVersion: packagePlan.nextVersion,
-            commits: packagePlan.commits,
-            tagPrefix: packageMetadata.tagPrefix,
-            cwd,
-            dependencies: resolvePackageDependencies(plan, packagePlan.path),
-            highlights: packageHighlights,
-          });
-    prependChangelog(
-      cwd,
-      packageChangelogPath,
-      packageSection,
-      packageChangelogFormat,
-    );
-    updatedChangelogFiles.push(packageChangelogPath);
-  }
-  const releaseTargets = buildReleaseTargets(cwd, plan, loaded.config);
+  const {
+    files,
+    highlights,
+    targets: releaseTargets,
+  } = materializeCandidateChanges(cwd, plan, {
+    baselineSha: releaseBaselineSha,
+  });
 
   const branch = options.branch ?? plan.releaseBranchPrefix;
   const title = formatReleaseCommitTitle(releaseTargets);
@@ -737,16 +602,7 @@ export function prepareReleasePr(
     cwd,
     stdio: ["ignore", "pipe", "ignore"],
   });
-  const updatedConfigFiles = pruneCommitOverrides(cwd, plan);
-  const filesToAdd = [
-    ...new Set([
-      ...updatedVersionFiles,
-      ...updatedArtifactFiles,
-      ...updatedChangelogFiles,
-      ...updatedConfigFiles,
-    ]),
-  ];
-  execFileSync("git", ["add", ...filesToAdd], {
+  execFileSync("git", ["add", ...files, ...pruneCommitOverrides(cwd, plan)], {
     cwd,
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -811,13 +667,104 @@ export interface SeparateReviewCandidate {
   body: string;
 }
 
+export function prepareCorrectiveReleasePr(
+  cwd: string,
+  intents: ReleaseIntent[],
+  options: {
+    logger?: VersionaryPluginContext["logger"];
+    "dry-run"?: boolean;
+  } = {},
+): SeparateReviewCandidate {
+  const tagged = intents.filter(({ target }) => hasLocalTag(cwd, target.tag));
+  if (tagged.length) {
+    throw new Error(
+      `Cannot regenerate a partially published release. Existing tags: ${tagged.map(({ target }) => target.tag).join(", ")}. Review the published tags and repair the remaining targets manually.`,
+    );
+  }
+  ensureCleanWorktree(cwd, options.logger);
+  const baselineSha = gitText(cwd, "rev-parse", "HEAD");
+  const branch = intents[0].branch;
+  const replaces = [
+    ...new Set(intents.flatMap((intent) => [intent.sha, ...intent.replaces])),
+  ];
+  const affected = new Set(intents.map(({ target }) => target.path));
+  return withTemporaryWorktree(cwd, baselineSha, (worktree) => {
+    undoReleaseChanges(worktree, replaces);
+    const { config } = loadConfig(worktree);
+    const separate = config["separate-release-prs"] ?? false;
+    let plan = createReleasePlan(worktree, {
+      ignoredCommits: new Set(replaces),
+    });
+    if (separate) {
+      for (const cohort of buildInitialReleaseCohorts(plan)) {
+        if (cohort.some((packagePath) => affected.has(packagePath))) {
+          for (const packagePath of cohort) affected.add(packagePath);
+        }
+      }
+      plan = scopeReleasePlan(plan, [...affected]);
+    }
+
+    let targets: ReleaseTargetState[] = [];
+    if (plan.nextVersion) {
+      const materialized = materializeCandidateChanges(worktree, plan, {
+        baselineSha,
+        branch,
+        separate,
+        writePackageState: separate,
+        pruneOverrides: true,
+        replaces,
+      });
+      targets = materialized.targets;
+      const files = separate
+        ? materialized.files
+        : [
+            ...materialized.files,
+            ...writeBaselineSha(worktree, baselineSha, targets, replaces),
+          ];
+      gitText(worktree, "add", "--", ...files);
+    }
+    const title = targets.length
+      ? formatReleaseCommitTitle(targets)
+      : "chore: restore release state";
+    let updated = true;
+    if (!options["dry-run"]) {
+      ensureGitIdentity(worktree);
+      const trailer = targets.length ? ["-m", VERSIONARY_RELEASE_TRAILER] : [];
+      gitText(worktree, "commit", "-m", title, ...trailer);
+      const remote = remoteReleaseBranchExists(cwd, branch)
+        ? fetchRemoteReleaseBranch(cwd, branch)
+        : null;
+      updated =
+        !remote ||
+        getCommitTreeSha(worktree, "HEAD") !==
+          getCommitTreeSha(worktree, remote);
+      gitText(worktree, "branch", "--force", "--", branch, "HEAD");
+    }
+    const previous = intents
+      .map(({ target }) => `\`${target.tag}\``)
+      .join(", ");
+    const body = targets.length
+      ? `Regenerates the pending release for ${previous} from the last published release state.\n\n${renderReviewRequestFooter()}`
+      : `Restores the last published release state for ${previous}. There are no remaining releasable changes.\n\n${renderReviewRequestFooter()}`;
+    return {
+      branch,
+      title,
+      body,
+      updated,
+      packagePaths: [...affected],
+      targets,
+    };
+  });
+}
+
 interface MaterializedCandidate {
   files: string[];
+  artifactFiles: string[];
   highlights: string;
   targets: ReleaseTargetState[];
 }
 
-function scopeReleasePlan(
+export function scopeReleasePlan(
   plan: ReleasePlan,
   packagePaths: readonly string[],
 ): ReleasePlan {
@@ -845,101 +792,39 @@ function scopeReleasePlan(
   };
 }
 
-function materializeCandidateChanges(
+export function describeCandidateChangelogs(
   cwd: string,
   plan: ReleasePlan,
-  options: {
-    baselineSha: string;
-    branch?: string;
-    writePackageState?: boolean;
-    pruneOverrides?: boolean;
-  },
-): MaterializedCandidate {
+  separate = false,
+  date?: string,
+) {
   const loaded = loadConfig(cwd);
-  const finalizeContext: StrategyFinalizeContext = {
-    releaseCommitSha: options.baselineSha,
-    releaseDate: resolveCommitDate(cwd, options.baselineSha),
-  };
-  const updatedVersionFiles: string[] = [];
-  const writesByStrategy = new Map<
-    string,
-    {
-      strategy: VersionStrategy;
-      writes: StrategyVersionWriteContext[];
-    }
-  >();
-  for (const packagePlan of plan.packages ?? []) {
-    if (!packagePlan.nextVersion) {
-      continue;
-    }
-    const packageConfig = loaded.config.packages?.[packagePlan.path] ?? {};
-    const packageContext = resolvePackageStrategyContext(
-      loaded.config,
-      packagePlan.path,
-      packageConfig,
-    );
-    updatedVersionFiles.push(
-      ...packageContext.strategy.writeVersion(
-        cwd,
-        packageContext.config,
-        packagePlan.nextVersion,
-      ),
-    );
-    const existing = writesByStrategy.get(packageContext.strategy.name);
-    const write: StrategyVersionWriteContext = {
-      packagePath: packagePlan.path,
-      versionFile: packageContext.versionFile,
-      version: packagePlan.nextVersion,
-    };
-    if (existing) {
-      existing.writes.push(write);
-    } else {
-      writesByStrategy.set(packageContext.strategy.name, {
-        strategy: packageContext.strategy,
-        writes: [write],
-      });
-    }
-  }
-  for (const strategyGroup of writesByStrategy.values()) {
-    updatedVersionFiles.push(
-      ...(strategyGroup.strategy.finalizeVersionWrites?.(
-        cwd,
-        strategyGroup.writes,
-        finalizeContext,
-      ) ?? []),
-    );
-  }
-
-  const updatedArtifactFiles = applyConfiguredArtifactRules(
-    cwd,
-    loaded.config,
-    plan,
-    finalizeContext.releaseDate,
-  );
   const packageReleaseMetadata = buildPackageReleaseMetadata(
     cwd,
     plan,
     loaded.config,
   );
-  const rootIsReleasing = Boolean(
-    plan.packages?.find((pkg) => pkg.path === ".")?.nextVersion,
-  );
+  const rootIsReleasing =
+    !separate ||
+    Boolean(plan.packages?.find((pkg) => pkg.path === ".")?.nextVersion);
   const highlights = rootIsReleasing
     ? resolveReleaseHighlights(cwd, plan.changelogFile, plan.changelogFormat)
         .highlights
     : "";
-  const updatedChangelogFiles: string[] = [];
+  const notes: {
+    file: string;
+    section: string;
+    format: VersionaryChangelogFormat;
+  }[] = [];
   const rootSection = rootIsReleasing
-    ? renderReleasePlanChangelog(plan, { highlights, cwd })
+    ? renderReleasePlanChangelog(plan, { highlights, cwd, date })
     : "";
   if (rootSection.length > 0) {
-    prependChangelog(
-      cwd,
-      plan.changelogFile,
-      rootSection,
-      plan.changelogFormat,
-    );
-    updatedChangelogFiles.push(plan.changelogFile);
+    notes.push({
+      file: plan.changelogFile,
+      section: rootSection,
+      format: plan.changelogFormat,
+    });
   }
   for (const packagePlan of plan.packages ?? []) {
     if (!packagePlan.nextVersion || packagePlan.path === ".") {
@@ -994,16 +879,102 @@ function materializeCandidateChanges(
             cwd,
             dependencies: resolvePackageDependencies(plan, packagePlan.path),
             highlights: packageHighlights,
+            date,
           });
-    prependChangelog(
-      cwd,
-      packageChangelogPath,
+    notes.push({
+      file: packageChangelogPath,
       section,
-      packageChangelogFormat,
-    );
-    updatedChangelogFiles.push(packageChangelogPath);
+      format: packageChangelogFormat,
+    });
   }
 
+  return { highlights, notes };
+}
+
+export function materializeCandidateChanges(
+  cwd: string,
+  plan: ReleasePlan,
+  options: {
+    baselineSha: string;
+    branch?: string;
+    writePackageState?: boolean;
+    pruneOverrides?: boolean;
+    separate?: boolean;
+    replaces?: string[];
+  },
+): MaterializedCandidate {
+  const loaded = loadConfig(cwd);
+  const finalizeContext: StrategyFinalizeContext = {
+    releaseCommitSha: options.baselineSha,
+    releaseDate: resolveCommitDate(cwd, options.baselineSha),
+  };
+  const updatedVersionFiles: string[] = [];
+  const writesByStrategy = new Map<
+    string,
+    {
+      strategy: VersionStrategy;
+      writes: StrategyVersionWriteContext[];
+    }
+  >();
+  for (const packagePlan of plan.packages ?? [
+    { path: ".", nextVersion: plan.nextVersion },
+  ]) {
+    if (!packagePlan.nextVersion) {
+      continue;
+    }
+    const packageConfig = loaded.config.packages?.[packagePlan.path] ?? {};
+    const packageContext = resolvePackageStrategyContext(
+      loaded.config,
+      packagePlan.path,
+      packageConfig,
+    );
+    updatedVersionFiles.push(
+      ...packageContext.strategy.writeVersion(
+        cwd,
+        packageContext.config,
+        packagePlan.nextVersion,
+      ),
+    );
+    const existing = writesByStrategy.get(packageContext.strategy.name);
+    const write: StrategyVersionWriteContext = {
+      packagePath: packagePlan.path,
+      versionFile: packageContext.versionFile,
+      version: packagePlan.nextVersion,
+    };
+    if (existing) {
+      existing.writes.push(write);
+    } else {
+      writesByStrategy.set(packageContext.strategy.name, {
+        strategy: packageContext.strategy,
+        writes: [write],
+      });
+    }
+  }
+  for (const strategyGroup of writesByStrategy.values()) {
+    updatedVersionFiles.push(
+      ...(strategyGroup.strategy.finalizeVersionWrites?.(
+        cwd,
+        strategyGroup.writes,
+        finalizeContext,
+      ) ?? []),
+    );
+  }
+
+  const updatedArtifactFiles = applyConfiguredArtifactRules(
+    cwd,
+    loaded.config,
+    plan,
+    finalizeContext.releaseDate,
+  );
+  const { highlights, notes } = describeCandidateChangelogs(
+    cwd,
+    plan,
+    options.separate,
+  );
+  for (const { file, section, format } of notes) {
+    prependChangelog(cwd, file, section, format);
+  }
+  const artifactFiles = [...updatedVersionFiles, ...updatedArtifactFiles];
   const targets = buildReleaseTargets(cwd, plan, loaded.config);
   const updatedConfigFiles = options.pruneOverrides
     ? pruneCommitOverrides(cwd, plan)
@@ -1015,14 +986,15 @@ function materializeCandidateChanges(
           options.baselineSha,
           targets,
           options.branch,
+          options.replaces,
         )
       : [];
   return {
+    artifactFiles,
     files: [
       ...new Set([
-        ...updatedVersionFiles,
-        ...updatedArtifactFiles,
-        ...updatedChangelogFiles,
+        ...artifactFiles,
+        ...notes.map(({ file }) => file),
         ...updatedConfigFiles,
         ...stateFiles,
       ]),
@@ -1117,7 +1089,11 @@ export function prepareSeparateReleasePrs(
       return materializeCandidateChanges(
         worktree,
         scopeReleasePlan(plan, packagePaths),
-        { baselineSha, pruneOverrides: packagePaths.includes(cleanupOwner) },
+        {
+          baselineSha,
+          separate: true,
+          pruneOverrides: packagePaths.includes(cleanupOwner),
+        },
       ).files;
     });
     const prepared: PreparedSeparateReleasePr[] = [];
@@ -1147,6 +1123,7 @@ export function prepareSeparateReleasePrs(
         baselineSha,
         branch,
         writePackageState: true,
+        separate: true,
         pruneOverrides: packagePaths.includes(cleanupOwner),
       });
       const title = formatReleaseCommitTitle(materialized.targets);

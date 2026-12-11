@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { parseCommitOverrideMessage } from "../git/commit-overrides.js";
+import { gitText } from "../git/worktree.js";
 import {
   listKnownReleaseTypes,
   resolveVersionStrategy,
@@ -135,15 +136,33 @@ export function findConfigFile(
   return null;
 }
 
-export function loadConfig(cwd = process.cwd()): LoadedConfig {
-  const found = findConfigFile(cwd);
+export function loadConfig(
+  cwd = process.cwd(),
+  revision?: string,
+): LoadedConfig {
+  const committed = revision
+    ? SUPPORTED_FILES.flatMap(({ file, format }) => {
+        try {
+          return [
+            {
+              path: path.join(cwd, file),
+              format,
+              raw: gitText(cwd, "show", `${revision}:./${file}`),
+            },
+          ];
+        } catch {
+          return [];
+        }
+      })[0]
+    : undefined;
+  const found = revision ? committed : findConfigFile(cwd);
   if (!found) {
     throw new Error(
       "No Versionary config found. Create versionary.jsonc (preferred) or versionary.json.",
     );
   }
 
-  const raw = fs.readFileSync(found.path, "utf8");
+  const raw = committed?.raw ?? fs.readFileSync(found.path, "utf8");
   const parsed = parseConfig(raw, found.format);
   if (!isRecord(parsed)) {
     throw new Error("Invalid config: expected an object at the root.");

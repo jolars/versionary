@@ -77,6 +77,24 @@ commands (`verify`, `plan`, `changelog`, `pr`, `release`).
 In a separate-PR monorepo, steps 2–5 happen independently for each package or
 coupled cohort. Merging one package PR does not require merging the others.
 
+Before publishing a merged release PR, Versionary checks whether commits that
+landed before the merge changed the versions, release notes, or generated
+release files. Unrelated changes can pass this check. Each release tags the
+commit that merged its release state, so later commits stay eligible for the
+next release. External release tooling receives the same checked commit.
+
+If Versionary reports a stale release plan, run `versionary pr` from the base
+branch to prepare a corrective PR. The corrective PR regenerates the pending
+release from the last published state while keeping the changes that landed on
+the branch. Review and merge it to publish the corrected release. If the
+changes cancel the release, the corrective PR restores the last published
+version and changelog.
+
+To catch a stale plan before merging, run `versionary release --dry-run` against
+the tested merge commit for release PRs. Check out the full history and tags, and
+install the tools Versionary needs to regenerate the release files.
+See the [release PR workflow example](https://github.com/jolars/versionary/blob/main/examples/release-pr-ci.yml).
+
 In `direct` mode, steps 2–5 happen in one invocation. Versionary writes the
 release commit to the triggering branch and publishes it immediately after the
 push succeeds. The token must be allowed to push to that branch. A rejected

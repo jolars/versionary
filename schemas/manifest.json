@@ -10,27 +10,50 @@
     "baseline-sha": {
       "type": "string"
     },
+    "replaces": {
+      "description": "Merged release commits whose generated changes were replaced by this corrective release.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+      }
+    },
     "release-targets": {
       "type": "array",
       "items": {
-        "type": "object",
-        "required": ["path", "version", "tag"],
-        "properties": {
-          "path": {
-            "type": "string",
-            "minLength": 1
-          },
-          "version": {
-            "type": "string",
-            "minLength": 1
-          },
-          "tag": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "additionalProperties": false
+        "$ref": "#/$defs/release-target"
       }
+    },
+    "pending-release-targets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/release-target"
+      }
+    }
+  },
+  "$defs": {
+    "release-target": {
+      "type": "object",
+      "required": ["path", "version", "tag"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dependencies": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false
