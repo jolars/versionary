@@ -27,6 +27,9 @@ const injectedConfig: Array<[string, string]> = [
 
 process.env.GIT_CONFIG_GLOBAL = os.devNull;
 process.env.GIT_CONFIG_SYSTEM = os.devNull;
+// Resolve changelog links from each fixture unless the test sets an SCM context.
+delete process.env.GITHUB_SERVER_URL;
+delete process.env.GITHUB_REPOSITORY;
 process.env.GIT_CONFIG_COUNT = String(injectedConfig.length);
 for (const [index, [key, value]] of injectedConfig.entries()) {
   process.env[`GIT_CONFIG_KEY_${index}`] = key;
