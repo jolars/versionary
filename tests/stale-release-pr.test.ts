@@ -123,6 +123,7 @@ describe("release PR freshness", () => {
       expect(git(origin, "rev-parse", "v1.1.0")).toBe(corrected);
       expect(git(cwd, "show", "v1.1.0:fix.txt")).toBe("late fix");
     },
+    15_000, // Each variant starts the CLI five times in separate processes.
   );
 
   it("restores the published state when a late revert cancels the release", () => {
