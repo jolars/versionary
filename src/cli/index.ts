@@ -544,7 +544,9 @@ async function main(): Promise<number> {
           message,
           releaseCreated:
             release.action === "release-published" &&
-            release.releases.length > 0,
+            release.releases.some(
+              (target) => target.metadataStatus !== "skipped",
+            ),
           tagNames:
             release.action === "release-published"
               ? release.releases.map((target) => target.tag)
@@ -631,7 +633,9 @@ async function main(): Promise<number> {
           externalReleaseTargets: release.externalReleaseTargets,
           releaseReady: release.releaseReady,
           message: release.message,
-          releaseCreated: release.releases.length > 0,
+          releaseCreated: release.releases.some(
+            (target) => target.metadataStatus !== "skipped",
+          ),
           tagNames: release.releases.map((target) => target.tag),
           releaseTargets: release.releaseTargets,
           reviewUrl: primary?.reviewUrl,

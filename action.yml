@@ -34,7 +34,7 @@ outputs:
   is_release_pr:
     description: Whether the event is a Versionary release PR (command ci)
   release_created:
-    description: Whether this run published at least one release
+    description: Whether this run created or reused at least one GitHub Release
   release_ready:
     description: Whether this run has a release ready for external tooling
   tag_name:

@@ -288,7 +288,7 @@ untouched.
 | `message`         | Human-readable result summary.                                |
 | `run_checks`      | `"true"` or `"false"` from `command: ci`; use to gate CI jobs. |
 | `is_release_pr`   | `"true"` when `command: ci` recognizes a Versionary release PR. |
-| `release_created` | `"true"` when at least one release was published.             |
+| `release_created` | `"true"` when Versionary created or reused at least one GitHub Release. |
 | `release_ready`   | `"true"` when a merged release is ready for external tooling. |
 | `tag_name`        | First published tag (single-target flows).                    |
 | `tag_names`       | JSON array of all published tags.                             |
@@ -310,10 +310,15 @@ For registration before tagging, see [Julia packages](./julia). In external
 mode, use `release_ready` to trigger downstream work. `release_created` remains
 false until Versionary itself creates a release.
 
+[Tag-only targets](/reference/configuration#release-tag-only) appear in
+`tag_names` and `release_targets`. To publish them from a downstream job, gate
+on `action == 'release-published'`. For a separate workflow, trigger on a tag
+push and use a [token that can trigger workflows](#choosing-a-token).
+
 ## Publishing to a registry
 
-Versionary does **not** publish to npm, crates.io, PyPI, CRAN, etc. It creates
-the tag and the GitHub Release; your CI performs registry publication.
+Versionary pushes release tags and creates GitHub Releases by default. Your CI
+publishes to registries such as npm, crates.io, PyPI, and CRAN.
 
 For a single package, or packages without release dependencies, a separate
 workflow can trigger on `release.published`:

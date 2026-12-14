@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { prepareReleasePr } from "../src/release/pr.js";
+import type { VersionaryConfig } from "../src/types/config.js";
 import { runCli } from "./helpers/cli.js";
 
 const directories: string[] = [];
@@ -16,7 +17,7 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-function setupRepo(branch = "main") {
+function setupRepo(branch = "main", config: Partial<VersionaryConfig> = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "versionary-direct-"));
   directories.push(root);
   const origin = path.join(root, "origin");
@@ -33,6 +34,7 @@ function setupRepo(branch = "main") {
     JSON.stringify({
       version: 1,
       "review-mode": "direct",
+      ...config,
     }),
   );
   fs.writeFileSync(path.join(cwd, "version.txt"), "0.7.0\n");
@@ -254,5 +256,38 @@ describe("direct release orchestration", () => {
     expect(git(origin, "rev-parse", "main")).toBe(
       git(origin, "rev-parse", "v0.7.1"),
     );
+  });
+
+  it("retries a tag-only release after the remote rejects the tag", () => {
+    const { cwd, origin } = setupRepo("main", { "release-tag-only": true });
+    const hook = path.join(origin, "hooks", "update");
+    const ref = "refs/tags/v0.7.1";
+    fs.writeFileSync(hook, '#!/bin/sh\ntest "$1" != refs/tags/v0.7.1\n', {
+      mode: 0o755,
+    });
+
+    expect(() => runCli(cwd, "run", "--json")).toThrow(
+      'Failed pushing tag "v0.7.1" to origin',
+    );
+    expect(git(cwd, "tag", "--list", "v0.7.1")).toBe("");
+    expect(git(origin, "tag", "--list", "v0.7.1")).toBe("");
+    fs.rmSync(hook);
+
+    const releaseHead = git(origin, "rev-parse", "main");
+    const published = {
+      action: "release-published",
+      releaseCreated: false,
+      tagNames: ["v0.7.1"],
+      releaseTargets: [
+        { path: ".", tag: "v0.7.1", version: "0.7.1", dependencies: [] },
+      ],
+    };
+    expect(JSON.parse(runCli(cwd, "run", "--json"))).toMatchObject(published);
+    expect(git(origin, "rev-parse", ref)).toBe(releaseHead);
+    expect(git(origin, "show", `${ref}:CHANGELOG.md`)).toContain(
+      "update formatter",
+    );
+    expect(JSON.parse(runCli(cwd, "run", "--json"))).toMatchObject(published);
+    expect(git(origin, "rev-parse", ref)).toBe(releaseHead);
   });
 });

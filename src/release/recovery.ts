@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { gitText } from "../git/worktree.js";
 import type { VersionaryScmReleaseMetadataResult } from "../types/plugins.js";
 
 export type TagStepResult = "created" | "exists";
@@ -28,101 +28,82 @@ export interface ReleaseTargetOutcome {
   url: string;
 }
 
-function hasRemoteTag(cwd: string, tag: string): boolean {
+function readRemoteTagSha(cwd: string, ref: string): string | undefined {
   try {
-    const output = execFileSync(
-      "git",
-      ["ls-remote", "--tags", "origin", `refs/tags/${tag}`],
-      {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ).trim();
-    return output.length > 0;
+    const output = gitText(cwd, "ls-remote", "--tags", "origin", ref);
+    return output ? output.split(/\s+/u)[0] : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-function readRemoteTagSha(cwd: string, tag: string): string | null {
-  try {
-    const output = execFileSync(
-      "git",
-      ["ls-remote", "--tags", "origin", `refs/tags/${tag}`],
-      {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ).trim();
-    if (!output) {
-      return null;
-    }
-    const [sha] = output.split(/\s+/u);
-    return sha ?? null;
-  } catch {
-    return null;
+function hasMatchingRemoteTag(
+  cwd: string,
+  tag: string,
+  localSha: string,
+): boolean {
+  const remoteSha = readRemoteTagSha(cwd, `refs/tags/${tag}`);
+  if (remoteSha && remoteSha !== localSha) {
+    throw new Error(
+      `Tag drift detected for "${tag}": local tag (${localSha.slice(0, 7)}) differs from remote (${remoteSha.slice(0, 7)}). Resolve the tag mismatch before retrying release.`,
+    );
   }
+  return remoteSha === localSha;
 }
 
-function createTagWithRecovery(
+export function pushReleaseTag(
   cwd: string,
   tag: string,
   sha?: string,
 ): TagStepResult {
-  const localTag = execFileSync("git", ["tag", "--list", tag], {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
+  const ref = `refs/tags/${tag}`;
+  const localTagExists = gitText(cwd, "tag", "--list", tag).length > 0;
 
-  if (localTag.length > 0) {
-    const localSha = execFileSync("git", ["rev-parse", `refs/tags/${tag}`], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const remoteSha = readRemoteTagSha(cwd, tag);
-    if (remoteSha && remoteSha !== localSha) {
+  if (!localTagExists) {
+    try {
+      gitText(cwd, "tag", tag, ...(sha ? [sha] : []));
+    } catch {
       throw new Error(
-        `Tag drift detected for "${tag}": local tag (${localSha.slice(0, 7)}) differs from remote (${remoteSha.slice(0, 7)}). Resolve the tag mismatch before retrying release.`,
+        `Failed creating local tag "${tag}". Ensure repository is writable and retry.`,
       );
     }
-    return "exists";
   }
 
-  try {
-    execFileSync("git", ["tag", tag, ...(sha ? [sha] : [])], {
+  const localSha = gitText(cwd, "rev-parse", "--verify", ref);
+  if (localTagExists) {
+    if (hasMatchingRemoteTag(cwd, tag, localSha)) {
+      return "exists";
+    }
+    const targetSha = gitText(
       cwd,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    throw new Error(
-      `Failed creating local tag "${tag}". Ensure repository is writable and retry.`,
+      "rev-parse",
+      "--verify",
+      `${sha ?? "HEAD"}^{commit}`,
     );
+    const taggedCommit = gitText(
+      cwd,
+      "rev-parse",
+      "--verify",
+      `${ref}^{commit}`,
+    );
+    if (taggedCommit !== targetSha) {
+      throw new Error(
+        `Tag drift detected for "${tag}": the local tag points to ${taggedCommit.slice(0, 7)}, but the release targets ${targetSha.slice(0, 7)}. Resolve the tag mismatch before retrying release.`,
+      );
+    }
   }
 
   try {
-    execFileSync("git", ["push", "origin", tag], {
-      cwd,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    gitText(cwd, "push", "origin", ref);
     return "created";
   } catch {
-    if (hasRemoteTag(cwd, tag)) {
-      const localSha = execFileSync("git", ["rev-parse", `refs/tags/${tag}`], {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-      const remoteSha = readRemoteTagSha(cwd, tag);
-      if (remoteSha && remoteSha !== localSha) {
-        throw new Error(
-          `Tag drift detected for "${tag}": local tag (${localSha.slice(0, 7)}) differs from remote (${remoteSha.slice(0, 7)}). Resolve the tag mismatch before retrying release.`,
-        );
-      }
+    if (hasMatchingRemoteTag(cwd, tag, localSha)) {
       return "exists";
+    }
+    // Pending release state uses local tags to recognize completed targets.
+    // Remove only the ref this attempt created, keeping later edits intact.
+    if (!localTagExists) {
+      gitText(cwd, "update-ref", "-d", ref, localSha);
     }
     throw new Error(
       `Failed pushing tag "${tag}" to origin. Check push permissions and remote connectivity, then retry.`,
@@ -135,7 +116,7 @@ export async function executeIdempotentReleaseTarget(
   target: ReleaseTargetInput,
   context: ReleaseExecutionContext,
 ): Promise<ReleaseTargetOutcome> {
-  const tagStatus = createTagWithRecovery(cwd, target.tag, context.sha);
+  const tagStatus = pushReleaseTag(cwd, target.tag, context.sha);
 
   const metadata = await context.createReleaseMetadata(target);
   const metadataStatus = metadata.status ?? "created";

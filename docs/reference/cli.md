@@ -41,6 +41,11 @@ exist. `releaseTargets` includes the saved `sha` and `notes` for each untagged
 target. Both actions set `releaseCreated: false` and leave `tagNames` empty.
 See [Julia packages](/guide/julia) for an integration example.
 
+With [`release-tag-only`](/reference/configuration#release-tag-only), a
+successful publish still reports `action: "release-published"` and includes
+the tags in `tagNames` and `releaseTargets`. `releaseCreated` is true when the
+run creates or reuses at least one GitHub Release.
+
 **Flags**
 
 - `--json` — emit a machine-readable result instead of human text.
@@ -243,7 +248,7 @@ currently releasable package or cohort PRs.
 
 ## `release`
 
-Publishes release metadata (tags and the GitHub Release) for a release commit.
+Pushes tags and creates any configured GitHub Releases for a release commit.
 This is the publish path that `run` dispatches to automatically; you rarely need
 to call it directly.
 

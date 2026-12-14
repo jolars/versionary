@@ -24,6 +24,7 @@ export interface VersionaryPackage {
   "changelog-format"?: VersionaryChangelogFormat;
   "release-draft"?: boolean;
   "release-latest"?: boolean;
+  "release-tag-only"?: boolean;
   /** @deprecated Use `allow-stable-major` with the inverse value. */
   "bump-minor-pre-major"?: boolean;
   "allow-stable-major"?: boolean;
@@ -42,6 +43,7 @@ export interface VersionaryConfig {
   "changelog-format"?: VersionaryChangelogFormat;
   "release-draft"?: boolean;
   "release-latest"?: boolean;
+  "release-tag-only"?: boolean;
   "release-reference-comments"?: ReleaseReferenceCommentsMode;
   "release-branch"?: string;
   "separate-release-prs"?: boolean;

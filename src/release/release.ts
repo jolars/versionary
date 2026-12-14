@@ -21,7 +21,12 @@ import {
 import { hasManagedReleaseMode, resolveTargetReleaseMode } from "./mode.js";
 import { getChangelogDefaults } from "./plan.js";
 import { isReleaseCommitMessage } from "./pr.js";
-import { executeIdempotentReleaseTarget } from "./recovery.js";
+import {
+  executeIdempotentReleaseTarget,
+  pushReleaseTag,
+  type ReleaseTargetOutcome,
+  type TagStepResult,
+} from "./recovery.js";
 import {
   hasLocalTag,
   hasReleaseStateChangeAtHead,
@@ -253,6 +258,10 @@ export async function runRelease(cwd = process.cwd()): Promise<string> {
   return result.message;
 }
 
+type PublishedReleaseTarget =
+  | ReleaseTargetOutcome
+  | { tag: string; tagStatus: TagStepResult; metadataStatus: "skipped" };
+
 export type RunReleaseResult = (
   | {
       action: "release-skipped";
@@ -276,12 +285,7 @@ export type RunReleaseResult = (
   | {
       action: "release-published";
       message: string;
-      releases: {
-        tag: string;
-        url: string;
-        tagStatus: "created" | "exists";
-        metadataStatus: "created" | "exists";
-      }[];
+      releases: PublishedReleaseTarget[];
       releaseTargets: {
         path: string;
         tag: string;
@@ -508,12 +512,7 @@ export async function runReleaseDetailed(
 
   const scmClient = getScmClient();
 
-  const releases: {
-    tag: string;
-    url: string;
-    tagStatus: "created" | "exists";
-    metadataStatus: "created" | "exists";
-  }[] = [];
+  const releases: PublishedReleaseTarget[] = [];
   const referenceReleases: {
     name?: string;
     tag: string;
@@ -523,6 +522,19 @@ export async function runReleaseDetailed(
   }[] = [];
   for (const target of targets) {
     const sha = shaByPath.get(target.path);
+    const tagOnly =
+      loaded.config.packages?.[target.path]?.["release-tag-only"] ??
+      loaded.config["release-tag-only"] ??
+      false;
+    if (tagOnly) {
+      releases.push({
+        tag: target.tag,
+        tagStatus: pushReleaseTag(cwd, target.tag, sha),
+        metadataStatus: "skipped",
+      });
+      continue;
+    }
+
     const notesSha =
       sha && hasLocalTag(cwd, target.tag)
         ? `refs/tags/${target.tag}^{commit}`
@@ -562,12 +574,7 @@ export async function runReleaseDetailed(
         logger: options.logger,
       },
     );
-    releases.push({
-      tag: outcome.tag,
-      url: outcome.url,
-      tagStatus: outcome.tagStatus,
-      metadataStatus: outcome.metadataStatus,
-    });
+    releases.push(outcome);
     const releaseWasCreated =
       outcome.tagStatus === "created" || outcome.metadataStatus === "created";
     if (references.length > 0 && releaseWasCreated) {
@@ -598,10 +605,11 @@ export async function runReleaseDetailed(
     );
   }
 
-  const published = releases.map(
-    (outcome) =>
-      `${outcome.tag}: ${outcome.url} (tag=${outcome.tagStatus}, metadata=${outcome.metadataStatus})`,
-  );
+  const published = releases.map((outcome) => {
+    const { tag, tagStatus, metadataStatus } = outcome;
+    const label = "url" in outcome ? `${tag}: ${outcome.url}` : tag;
+    return `${label} (tag=${tagStatus}, metadata=${metadataStatus})`;
+  });
   return {
     action: "release-published",
     ...externalHandoff,

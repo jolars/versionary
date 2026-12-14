@@ -38,6 +38,7 @@ is the single source of truth for the config shape.
 | `bootstrap-sha`              | string                | —                        | First-run baseline commit when adopting Versionary on existing history. |
 | `release-draft`              | boolean               | `false`                  | Publish GitHub Releases as drafts. |
 | `release-latest`             | boolean               | `true` for root; `false` otherwise | Request GitHub Latest promotion for new releases. See [inheritance](#release-latest). |
+| `release-tag-only`           | boolean               | `false`                  | Publish release tags only. See [tag-only releases](#release-tag-only). |
 | `release-reference-comments` | `"off"` \| `"best-effort"` \| `"strict"` | `"off"` | Whether to comment on linked issues/PRs when released. See below. |
 | `monorepo-mode`              | `"independent"` \| `"fixed"` | —                 | Enables [monorepo](/guide/monorepos) planning. |
 | `packages`                   | object                | —                        | Per-package configuration (see [packages](#packages)). |
@@ -167,6 +168,7 @@ A map keyed by package path (`"."` for the repository root). Used with
 | `release-draft`         | boolean                                   | Override whether this package's GitHub Release is created as a draft. |
 | `release-mode`          | `"versionary"` \| `"external"` | Override who creates this package's tags and release metadata. |
 | `release-latest`        | boolean                                   | Override whether this package's new GitHub Release requests Latest promotion. |
+| `release-tag-only`      | boolean                                   | Override whether this package publishes only a Git tag. |
 
 See the [monorepos guide](/guide/monorepos) for tag naming, `follows`, and
 filtering semantics.
@@ -260,6 +262,35 @@ as a prerelease. Registry publishing and website deployment use their own polici
 Retries apply the configured policy when creating missing release metadata.
 Existing GitHub Releases are reused without changing their metadata, so changing
 this setting does not retroactively promote or demote an existing release.
+
+### `release-tag-only`
+
+Set `release-tag-only: true` to publish only a Git tag. Versionary still updates
+the version and changelog, pushes the tag, and includes the target in its
+[publishing outputs](/guide/github-actions#outputs). Draft settings, Latest
+promotion, and release-reference comments apply to targets that publish a
+GitHub Release.
+
+Packages inherit the repository setting and can override it with either
+boolean value. This example publishes a GitHub Release for the root package
+and a tag for the parser:
+
+```jsonc
+{
+  "version": 1,
+  "release-type": "rust",
+  "monorepo-mode": "independent",
+  "release-tag-only": true,
+  "packages": {
+    ".": { "release-tag-only": false },
+    "crates/parser": {}
+  }
+}
+```
+
+The setting applies to Versionary-managed targets in both PR and direct
+release workflows. External tooling controls publication for
+`release-mode: "external"` targets.
 
 ## `extra-files`
 
