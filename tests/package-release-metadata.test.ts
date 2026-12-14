@@ -119,16 +119,16 @@ describe("per-package release metadata", () => {
   });
 
   it.each([
-    { inherited: false, python: undefined, r: true },
-    { inherited: true, python: false, r: undefined },
+    { inherited: true, python: undefined, r: false },
+    { inherited: false, python: true, r: undefined },
   ])(
-    "publishes both tags and only one release with repo tag-only set to $inherited",
+    "publishes both tags and one GitHub Release with platform-release set to $inherited",
     async ({ inherited, python, r }) => {
       const { cwd, origin } = setupRelease({
-        "release-tag-only": inherited,
+        "platform-release": inherited,
         packages: {
-          "packages/python": { "release-tag-only": python },
-          "packages/r": { "release-tag-only": r },
+          "packages/python": { "platform-release": python },
+          "packages/r": { "platform-release": r },
         },
       });
 

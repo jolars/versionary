@@ -259,7 +259,7 @@ are safe:
 - If a tag already exists on the remote, Versionary reuses it.
 - If a prior run pushed the tag and failed before creating the GitHub Release,
   a rerun creates the missing release when configured to do so.
-- A [tag-only release](/reference/configuration#release-tag-only) is complete
+- A [tag-only release](/reference/configuration#platform-release) is complete
   once the tag is on the remote.
 
 If CI fails before Versionary reaches the publish job and a corrective commit

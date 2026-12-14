@@ -40,7 +40,7 @@
     "release-latest": {
       "type": "boolean"
     },
-    "release-tag-only": {
+    "platform-release": {
       "type": "boolean"
     },
     "release-reference-comments": {
@@ -183,7 +183,7 @@
           "release-latest": {
             "type": "boolean"
           },
-          "release-tag-only": {
+          "platform-release": {
             "type": "boolean"
           },
           "bump-minor-pre-major": {

@@ -522,11 +522,11 @@ export async function runReleaseDetailed(
   }[] = [];
   for (const target of targets) {
     const sha = shaByPath.get(target.path);
-    const tagOnly =
-      loaded.config.packages?.[target.path]?.["release-tag-only"] ??
-      loaded.config["release-tag-only"] ??
-      false;
-    if (tagOnly) {
+    const createPlatformRelease =
+      loaded.config.packages?.[target.path]?.["platform-release"] ??
+      loaded.config["platform-release"] ??
+      true;
+    if (!createPlatformRelease) {
       releases.push({
         tag: target.tag,
         tagStatus: pushReleaseTag(cwd, target.tag, sha),

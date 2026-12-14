@@ -259,7 +259,7 @@ describe("direct release orchestration", () => {
   });
 
   it("retries a tag-only release after the remote rejects the tag", () => {
-    const { cwd, origin } = setupRepo("main", { "release-tag-only": true });
+    const { cwd, origin } = setupRepo("main", { "platform-release": false });
     const hook = path.join(origin, "hooks", "update");
     const ref = "refs/tags/v0.7.1";
     fs.writeFileSync(hook, '#!/bin/sh\ntest "$1" != refs/tags/v0.7.1\n', {

@@ -41,7 +41,7 @@ exist. `releaseTargets` includes the saved `sha` and `notes` for each untagged
 target. Both actions set `releaseCreated: false` and leave `tagNames` empty.
 See [Julia packages](/guide/julia) for an integration example.
 
-With [`release-tag-only`](/reference/configuration#release-tag-only), a
+With [`platform-release: false`](/reference/configuration#platform-release), a
 successful publish still reports `action: "release-published"` and includes
 the tags in `tagNames` and `releaseTargets`. `releaseCreated` is true when the
 run creates or reuses at least one GitHub Release.

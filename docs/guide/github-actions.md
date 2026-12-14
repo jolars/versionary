@@ -310,7 +310,7 @@ For registration before tagging, see [Julia packages](./julia). In external
 mode, use `release_ready` to trigger downstream work. `release_created` remains
 false until Versionary itself creates a release.
 
-[Tag-only targets](/reference/configuration#release-tag-only) appear in
+[Tag-only targets](/reference/configuration#platform-release) appear in
 `tag_names` and `release_targets`. To publish them from a downstream job, gate
 on `action == 'release-published'`. For a separate workflow, trigger on a tag
 push and use a [token that can trigger workflows](#choosing-a-token).
