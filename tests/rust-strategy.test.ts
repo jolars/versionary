@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { afterEach, describe, expect, it } from "vitest";
+import { resolveVersionStrategy } from "../src/strategy/resolve.js";
 import {
   applyRustWorkspaceDependencyUpdates,
   detectRustDependencyImpact,
@@ -392,6 +393,33 @@ describe("rustVersionStrategy", () => {
       "crates/alpha/Cargo.toml",
       "crates/zeta/Cargo.toml",
     ]);
+  });
+
+  it("updates only path requirements during a workspace-wide version write", () => {
+    const cwd = useFixture("workspace-panache-like");
+    const utilManifest = "crates/util/Cargo.toml";
+    const original = read(cwd, utilManifest).replace(
+      "[dependencies]\n",
+      '[dependencies]\nlocal-core = { package = "core-lib", path = "../core", version = "~0.1.0" }\n',
+    );
+    write(cwd, utilManifest, original);
+    const config = {
+      version: 1,
+      "release-type": "rust",
+      "rust-dependency-updates": "path-only",
+    } as const;
+
+    const updatedFiles = resolveVersionStrategy(config).writeVersion(
+      cwd,
+      config,
+      "0.2.0",
+    );
+
+    expect(updatedFiles).toEqual(["crates/core/Cargo.toml", utilManifest]);
+    expect(read(cwd, utilManifest)).toBe(
+      original.replace('"0.1.0"', '"0.2.0"').replace('"~0.1.0"', '"~0.2.0"'),
+    );
+    expect(read(cwd, "crates/core/Cargo.toml")).toContain('util-lib = "0.1.0"');
   });
 
   it("propagates internal crate dependency bumps across dependency tables", () => {

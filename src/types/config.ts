@@ -1,6 +1,7 @@
 export type ConfigFileFormat = "jsonc" | "json" | "toml" | "js";
 export type VersionaryChangelogFormat = "markdown-changelog" | "r-news";
 export type ReleaseReferenceCommentsMode = "off" | "best-effort" | "strict";
+export type RustDependencyUpdates = "by-name" | "path-only";
 
 export type VersionaryCommitOverride = (
   | { skip: true; message?: never }
@@ -50,6 +51,7 @@ export interface VersionaryConfig {
   "baseline-file"?: string;
   "bootstrap-sha"?: string;
   "monorepo-mode"?: "independent" | "fixed";
+  "rust-dependency-updates"?: RustDependencyUpdates;
   /** @deprecated Use `allow-stable-major` with the inverse value. */
   "bump-minor-pre-major"?: boolean;
   "allow-stable-major"?: boolean;

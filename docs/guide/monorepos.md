@@ -184,6 +184,10 @@ A release forced this way often has no release-worthy commits to describe. Its
 changelog entry falls back to an **Other changes** section listing the commits
 that are shipping, so the version is never published under a bare heading.
 
+Set `"rust-dependency-updates": "path-only"` when clients adopt registry versions
+after publication. Both rules then use versioned dependencies whose Cargo
+`path` points to a sibling crate.
+
 ## Path-scoped commit filtering
 
 `exclude-paths` drops commits that **only** touch the listed paths from a

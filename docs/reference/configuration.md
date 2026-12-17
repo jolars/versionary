@@ -41,6 +41,7 @@ is the single source of truth for the config shape.
 | `platform-release`           | boolean               | `true`                   | Create a GitHub Release for each release tag. See [package overrides](#platform-release). |
 | `release-reference-comments` | `"off"` \| `"best-effort"` \| `"strict"` | `"off"` | Whether to comment on linked issues/PRs when released. See below. |
 | `monorepo-mode`              | `"independent"` \| `"fixed"` | —                 | Enables [monorepo](/guide/monorepos) planning. |
+| `rust-dependency-updates`    | `"by-name"` \| `"path-only"` | `"by-name"`       | Identifies [internal Rust dependencies](/reference/strategies#rust) by crate name or by local path. |
 | `packages`                   | object                | —                        | Per-package configuration (see [packages](#packages)). |
 | `allow-stable-major`         | boolean               | `false`                  | Allow a breaking `0.y.z` release to become `1.0.0`. See [pre-1.0 policy](/guide/versioning#pre-1-0-policy). |
 | `exclude-paths`              | string[]              | —                        | Glob/path prefixes whose changes don't, on their own, count toward a bump. Applies repo-wide and to every package. |

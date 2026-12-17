@@ -6,7 +6,7 @@ import { latexVersionStrategy } from "./latex.js";
 import { nodeVersionStrategy } from "./node.js";
 import { pythonVersionStrategy } from "./python.js";
 import { rVersionStrategy } from "./r.js";
-import { rustVersionStrategy } from "./rust.js";
+import { rustPathOnlyVersionStrategy, rustVersionStrategy } from "./rust.js";
 import { simpleVersionStrategy } from "./simple.js";
 import type { VersionStrategy } from "./types.js";
 
@@ -25,7 +25,13 @@ export function listKnownReleaseTypes(): string[] {
   return Object.keys(strategyRegistry).sort((a, b) => a.localeCompare(b));
 }
 
-function resolveSingle(name: string): VersionStrategy {
+function resolveSingle(
+  name: string,
+  config: VersionaryConfig,
+): VersionStrategy {
+  if (name === "rust" && config["rust-dependency-updates"] === "path-only") {
+    return rustPathOnlyVersionStrategy;
+  }
   const strategy = strategyRegistry[name];
   if (!strategy) {
     const known = listKnownReleaseTypes().join(", ");
@@ -55,9 +61,9 @@ export function resolveVersionStrategy(
         );
       }
       seen.add(name);
-      strategies.push(resolveSingle(name));
+      strategies.push(resolveSingle(name, config));
     }
     return compositeVersionStrategy(strategies);
   }
-  return resolveSingle(releaseType);
+  return resolveSingle(releaseType, config);
 }

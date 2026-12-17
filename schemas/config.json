@@ -63,6 +63,11 @@
       "type": "string",
       "enum": ["independent", "fixed"]
     },
+    "rust-dependency-updates": {
+      "description": "How to identify Rust dependencies for version updates. Defaults to by-name.",
+      "type": "string",
+      "enum": ["by-name", "path-only"]
+    },
     "bump-minor-pre-major": {
       "deprecated": true,
       "description": "Deprecated. Use \"allow-stable-major\" with the inverse value instead.",

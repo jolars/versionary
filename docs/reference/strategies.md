@@ -67,10 +67,13 @@ The default when `release-type` is omitted.
 - **Workspaces:** virtual/workspace manifests expand to their members.
   Crates using `version.workspace = true` resolve and update
   `[workspace.package].version` in the owning workspace manifest.
-- **Internal dependencies:** when a dependency name matches another targeted
-  crate, its version requirement is rewritten across `[dependencies]`,
-  `[dev-dependencies]`, `[build-dependencies]`, and their `[target.*]` variants.
-  Operators (`^`, `~`, `>=`, …) and table vs. string forms are preserved.
+- **Internal dependency updates** default to `"by-name"`. Versionary rewrites
+  requirements whose dependency name matches a targeted crate. Set
+  `"rust-dependency-updates": "path-only"` at the repository level to
+  match versioned Cargo dependencies by their local path, including renamed
+  dependencies. This applies to `[dependencies]`, `[dev-dependencies]`,
+  `[build-dependencies]`, and their `[target.*]` variants. Versionary preserves
+  operators (`^`, `~`, `>=`, …) and the existing dependency syntax.
 - **Lockfiles:** `Cargo.lock` files are refreshed via `cargo update --workspace`.
   Existing external dependency versions are preserved unless changed
   requirements need a new resolution. `cargo` must be on `PATH` during PR

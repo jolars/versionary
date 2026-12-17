@@ -144,6 +144,12 @@ export const configSchema = z
     "baseline-file": z.string().optional(),
     "bootstrap-sha": z.string().optional(),
     "monorepo-mode": z.enum(["independent", "fixed"]).optional(),
+    "rust-dependency-updates": z
+      .enum(["by-name", "path-only"])
+      .optional()
+      .describe(
+        "How to identify Rust dependencies for version updates. Defaults to by-name.",
+      ),
     "bump-minor-pre-major": deprecatedBumpMinorPreMajorSchema,
     "allow-stable-major": z.boolean().optional(),
     "include-commit-authors": z.boolean().optional(),

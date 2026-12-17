@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createReleasePlan } from "../src/release/plan.js";
+import { materializeCandidateChanges } from "../src/release/pr.js";
+import type { RustDependencyUpdates } from "../src/types/config.js";
 
 const tempDirs: string[] = [];
 
@@ -62,6 +64,7 @@ function crateManifest(
 function setupWorkspace(
   packagePaths: string[],
   manifests: Record<string, string>,
+  rustDependencyUpdates?: RustDependencyUpdates,
 ): string {
   const cwd = makeTempDir();
   git(cwd, "init");
@@ -94,6 +97,7 @@ function setupWorkspace(
       "review-mode": "direct",
       "changelog-file": "CHANGELOG.md",
       "monorepo-mode": "independent",
+      "rust-dependency-updates": rustDependencyUpdates,
       packages: Object.fromEntries(
         packagePaths.map((packagePath) => [
           packagePath,
@@ -118,6 +122,96 @@ afterEach(() => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+describe("Rust path-only dependency updates", () => {
+  it("plans and writes release updates for a renamed path dependency", () => {
+    const registryManifest = [
+      crateManifest("crate-b", "0.5.0"),
+      "[dependencies]",
+      'crate-a = "0.1"',
+      "",
+    ].join("\n");
+    const pathManifest = [
+      crateManifest("crate-c", "0.3.0"),
+      "[target.'cfg(target_os = \"linux\")'.dependencies]",
+      'alias = { package = "crate-a", path = "../a", version = "^0.1.0" } # local',
+      "",
+    ].join("\n");
+    const cwd = setupWorkspace(
+      ["crates/a", "crates/b", "crates/c"],
+      {
+        "crates/a/Cargo.toml": crateManifest("crate-a", "0.1.0"),
+        "crates/b/Cargo.toml": registryManifest,
+        "crates/c/Cargo.toml": pathManifest,
+      },
+      "path-only",
+    );
+
+    write(cwd, "crates/a/src/lib.rs", "pub fn feature() {}\n");
+    git(cwd, "add", "crates/a/src/lib.rs");
+    git(cwd, "commit", "-m", "feat: add crate a feature");
+
+    const plan = createReleasePlan(cwd);
+    expect(
+      plan.packages?.find((pkg) => pkg.path === "crates/a")?.nextVersion,
+    ).toBe("0.2.0");
+    expect(
+      plan.packages?.find((pkg) => pkg.path === "crates/b")?.nextVersion,
+    ).toBeNull();
+    expect(plan.packages?.find((pkg) => pkg.path === "crates/c")).toMatchObject(
+      {
+        nextVersion: "0.3.1",
+        bumpReason: "dependency-propagation",
+        dependencySourcePaths: ["crates/a"],
+      },
+    );
+
+    materializeCandidateChanges(cwd, plan, {
+      baselineSha: git(cwd, "rev-parse", "HEAD"),
+    });
+
+    expect(fs.readFileSync(path.join(cwd, "crates/b/Cargo.toml"), "utf8")).toBe(
+      registryManifest,
+    );
+    expect(fs.readFileSync(path.join(cwd, "crates/c/Cargo.toml"), "utf8")).toBe(
+      pathManifest
+        .replace('"0.3.0"', '"0.3.1"')
+        .replace('"^0.1.0"', '"^0.2.0"'),
+    );
+  });
+
+  it("does not force a stale dependency release for a registry requirement", () => {
+    const cwd = setupWorkspace(
+      ["crates/a", "crates/b"],
+      {
+        "crates/a/Cargo.toml": crateManifest("crate-a", "0.1.0"),
+        "crates/b/Cargo.toml": [
+          crateManifest("crate-b", "0.5.0"),
+          "[dependencies]",
+          'crate-a = { version = "0.1.0", features = ["std"] }',
+          "",
+        ].join("\n"),
+      },
+      "path-only",
+    );
+
+    write(cwd, "crates/a/src/lib.rs", "pub fn refactored() {}\n");
+    git(cwd, "add", "crates/a/src/lib.rs");
+    git(cwd, "commit", "-m", "refactor: rework crate a internals");
+
+    write(cwd, "crates/b/src/lib.rs", "pub fn feature() {}\n");
+    git(cwd, "add", "crates/b/src/lib.rs");
+    git(cwd, "commit", "-m", "feat: add crate b feature");
+
+    const plan = createReleasePlan(cwd);
+    const a = plan.packages?.find((pkg) => pkg.path === "crates/a");
+    const b = plan.packages?.find((pkg) => pkg.path === "crates/b");
+
+    expect(a?.nextVersion).toBeNull();
+    expect(b?.nextVersion).toBe("0.6.0");
+    expect(b?.dependencySourcePaths ?? []).toEqual([]);
+  });
 });
 
 describe("stale published dependency planning", () => {

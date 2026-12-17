@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseToml } from "smol-toml";
-import type { VersionaryConfig } from "../types/config.js";
+import { parse as parseToml, type TomlTable } from "smol-toml";
 import type {
-  StrategyFinalizeContext,
+  RustDependencyUpdates,
+  VersionaryConfig,
+} from "../types/config.js";
+import type {
   StrategyPackagePlanContext,
   StrategyVersionWriteContext,
   VersionStrategy,
@@ -667,6 +669,44 @@ function parseDependencyName(line: string): string | null {
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
 }
 
+function isTomlTable(value: unknown): value is TomlTable {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function readTomlSection(
+  manifest: TomlTable,
+  section: TomlTable,
+): TomlTable | undefined {
+  const entry = Object.entries(section)[0];
+  if (!entry) {
+    return manifest;
+  }
+  const [key, nestedSection] = entry;
+  const nestedTable = manifest[key];
+  if (isTomlTable(nestedTable) && isTomlTable(nestedSection)) {
+    return readTomlSection(nestedTable, nestedSection);
+  }
+  return undefined;
+}
+
+function dependencyManifestPath(
+  manifestPath: string,
+  dependency: unknown,
+): string | undefined {
+  if (
+    !isTomlTable(dependency) ||
+    typeof dependency.path !== "string" ||
+    typeof dependency.version !== "string"
+  ) {
+    return undefined;
+  }
+  return path.resolve(
+    path.dirname(manifestPath),
+    dependency.path,
+    "Cargo.toml",
+  );
+}
+
 function rewriteCargoVersionRequirement(
   currentRequirement: string,
   nextVersion: string,
@@ -691,14 +731,8 @@ function rewriteCargoVersionRequirement(
 
 function writeInternalDependencyVersionInLine(
   line: string,
-  dependencyName: string,
-  versionByDependency: Map<string, string>,
+  nextVersion: string,
 ): string {
-  const nextVersion = versionByDependency.get(dependencyName);
-  if (!nextVersion) {
-    return line;
-  }
-
   const stringVersionMatch = line.match(
     /^(\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9_-]+)\s*=\s*)(["'])([^"']*)(\2)(\s*(?:#.*)?)?$/u,
   );
@@ -747,24 +781,11 @@ function writeInternalDependencyVersionInLine(
   return updatedTableLine;
 }
 
-function writeInternalDependencyVersions(
-  cargoTomlRaw: string,
-  internalCrates: Set<string>,
-  version: string,
-): string {
-  if (internalCrates.size === 0) {
-    return cargoTomlRaw;
-  }
-  const versionByDependency = new Map<string, string>();
-  for (const crateName of internalCrates) {
-    versionByDependency.set(crateName, version);
-  }
-  return writeMappedDependencyVersions(cargoTomlRaw, versionByDependency);
-}
-
 function writeMappedDependencyVersions(
+  manifestPath: string,
   cargoTomlRaw: string,
-  versionByDependency: Map<string, string>,
+  versionByDependency: ReadonlyMap<string, string>,
+  updates: RustDependencyUpdates,
 ): string {
   if (versionByDependency.size === 0) {
     return cargoTomlRaw;
@@ -775,12 +796,18 @@ function writeMappedDependencyVersions(
     cargoTomlRaw.endsWith("\n") || cargoTomlRaw.endsWith("\r\n");
   const lines = cargoTomlRaw.split(/\r?\n/u);
 
+  const parsed = updates === "path-only" ? parseToml(cargoTomlRaw) : null;
   let currentSection: string | null = null;
+  let dependencyTable: TomlTable | undefined;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     const sectionMatch = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/u);
     if (sectionMatch) {
       currentSection = sectionMatch[1]?.trim() ?? null;
+      dependencyTable =
+        parsed && currentSection && isDependencySection(currentSection)
+          ? readTomlSection(parsed, parseToml(`[${currentSection}]`))
+          : undefined;
       continue;
     }
 
@@ -793,11 +820,13 @@ function writeMappedDependencyVersions(
       continue;
     }
 
-    lines[index] = writeInternalDependencyVersionInLine(
-      line,
-      dependencyName,
-      versionByDependency,
-    );
+    const dependencyKey = parsed
+      ? dependencyManifestPath(manifestPath, dependencyTable?.[dependencyName])
+      : dependencyName;
+    const nextVersion = dependencyKey && versionByDependency.get(dependencyKey);
+    if (nextVersion) {
+      lines[index] = writeInternalDependencyVersionInLine(line, nextVersion);
+    }
   }
 
   let updated = lines.join(lineEnding);
@@ -860,10 +889,11 @@ function expandWorkspaceOnlyManifests(
   return expanded;
 }
 
-export function applyRustWorkspaceDependencyUpdates(
+function collectDependencyVersions(
   cwd: string,
   manifestToVersion: Record<string, string>,
-): string[] {
+  updates: RustDependencyUpdates,
+): Map<string, string> {
   const expandedManifestToVersion = expandWorkspaceOnlyManifests(
     cwd,
     manifestToVersion,
@@ -873,9 +903,25 @@ export function applyRustWorkspaceDependencyUpdates(
     if (!version) {
       continue;
     }
-    const crateName = readPackageNameForManifest(cwd, manifest);
-    versionByDependency.set(crateName, version);
+    const key =
+      updates === "path-only"
+        ? path.resolve(cwd, manifest)
+        : readPackageNameForManifest(cwd, manifest);
+    versionByDependency.set(key, version);
   }
+  return versionByDependency;
+}
+
+export function applyRustWorkspaceDependencyUpdates(
+  cwd: string,
+  manifestToVersion: Record<string, string>,
+  updates: RustDependencyUpdates = "by-name",
+): string[] {
+  const versionByDependency = collectDependencyVersions(
+    cwd,
+    manifestToVersion,
+    updates,
+  );
   if (versionByDependency.size === 0) {
     return [];
   }
@@ -892,8 +938,10 @@ export function applyRustWorkspaceDependencyUpdates(
       continue;
     }
     const next = writeMappedDependencyVersions(
+      manifestPath,
       cargoTomlRaw,
       versionByDependency,
+      updates,
     );
     if (next !== cargoTomlRaw) {
       fs.writeFileSync(manifestPath, next, "utf8");
@@ -908,19 +956,13 @@ export function detectRustDependencyImpact(
   cwd: string,
   manifestToVersion: Record<string, string>,
   candidateManifests: string[],
+  updates: RustDependencyUpdates = "by-name",
 ): string[] {
-  const expandedManifestToVersion = expandWorkspaceOnlyManifests(
+  const versionByDependency = collectDependencyVersions(
     cwd,
     manifestToVersion,
+    updates,
   );
-  const versionByDependency = new Map<string, string>();
-  for (const [manifest, version] of Object.entries(expandedManifestToVersion)) {
-    if (!version) {
-      continue;
-    }
-    const crateName = readPackageNameForManifest(cwd, manifest);
-    versionByDependency.set(crateName, version);
-  }
   if (versionByDependency.size === 0) {
     return [];
   }
@@ -938,8 +980,10 @@ export function detectRustDependencyImpact(
       continue;
     }
     const next = writeMappedDependencyVersions(
+      manifestPath,
       cargoTomlRaw,
       versionByDependency,
+      updates,
     );
     if (next !== cargoTomlRaw) {
       impacted.push(manifest);
@@ -955,7 +999,7 @@ export function toCargoManifestPath(packagePath: string): string {
     : normalizeSlashPath(path.posix.join(packagePath, "Cargo.toml"));
 }
 
-export const rustVersionStrategy: VersionStrategy = {
+const rustVersionFiles: VersionStrategy = {
   name: "rust",
   getVersionFile(config: VersionaryConfig): string {
     return config["version-file"] ?? "Cargo.toml";
@@ -1014,7 +1058,8 @@ export const rustVersionStrategy: VersionStrategy = {
       !config.packages,
     );
     const updatedFiles: string[] = [];
-    const internalCrates = new Set<string>();
+    const updates = config["rust-dependency-updates"] ?? "by-name";
+    const versionByDependency = new Map<string, string>();
     const workspaceManifestsToUpdate = new Set<string>();
 
     for (const manifest of manifests) {
@@ -1026,7 +1071,11 @@ export const rustVersionStrategy: VersionStrategy = {
       if (!isCrateManifest(manifest, cargoTomlRaw)) {
         continue;
       }
-      internalCrates.add(readCargoPackageName(cargoTomlRaw, manifest));
+      const key =
+        updates === "path-only"
+          ? path.resolve(versionPath)
+          : readCargoPackageName(cargoTomlRaw, manifest);
+      versionByDependency.set(key, version);
       readResolvedCargoVersion(cwd, manifest, cargoTomlRaw);
     }
 
@@ -1051,10 +1100,11 @@ export const rustVersionStrategy: VersionStrategy = {
           version,
         );
       }
-      updatedCargoToml = writeInternalDependencyVersions(
+      updatedCargoToml = writeMappedDependencyVersions(
+        versionPath,
         updatedCargoToml,
-        internalCrates,
-        version,
+        versionByDependency,
+        updates,
       );
       if (updatedCargoToml !== cargoTomlRaw) {
         fs.writeFileSync(versionPath, updatedCargoToml, "utf8");
@@ -1068,10 +1118,11 @@ export const rustVersionStrategy: VersionStrategy = {
         continue;
       }
       const workspaceRaw = fs.readFileSync(workspacePath, "utf8");
-      const updatedWorkspaceToml = writeInternalDependencyVersions(
+      const updatedWorkspaceToml = writeMappedDependencyVersions(
+        workspacePath,
         writeWorkspacePackageVersion(workspaceRaw, workspaceManifest, version),
-        internalCrates,
-        version,
+        versionByDependency,
+        updates,
       );
       if (updatedWorkspaceToml !== workspaceRaw) {
         fs.writeFileSync(workspacePath, updatedWorkspaceToml, "utf8");
@@ -1110,52 +1161,66 @@ export const rustVersionStrategy: VersionStrategy = {
     }
     return readManifestPublishable(cwd, manifest);
   },
-  propagateDependentPatchImpacts(
-    cwd: string,
-    packages: StrategyPackagePlanContext[],
-  ): string[] {
-    const manifestToVersion: Record<string, string> = {};
-    const candidateManifests: string[] = [];
-    const manifestToPath = new Map<string, string>();
-    for (const pkg of packages) {
-      const manifest = pkg.versionFile;
-      if (path.posix.basename(normalizeSlashPath(manifest)) !== "Cargo.toml") {
-        continue;
-      }
-      candidateManifests.push(manifest);
-      manifestToPath.set(manifest, pkg.packagePath);
-      if (pkg.nextVersion) {
-        manifestToVersion[manifest] = pkg.nextVersion;
-      }
-    }
-    const impactedManifests = detectRustDependencyImpact(
-      cwd,
-      manifestToVersion,
-      candidateManifests,
-    );
-    return impactedManifests
-      .map((manifest) => manifestToPath.get(manifest))
-      .filter((pkgPath): pkgPath is string => Boolean(pkgPath))
-      .sort((a, b) => a.localeCompare(b));
-  },
-  finalizeVersionWrites(
-    cwd: string,
-    writes: StrategyVersionWriteContext[],
-    _context: StrategyFinalizeContext,
-  ): string[] {
-    const manifestToVersion: Record<string, string> = {};
-    for (const write of writes) {
-      if (
-        path.posix.basename(normalizeSlashPath(write.versionFile)) !==
-        "Cargo.toml"
-      ) {
-        continue;
-      }
-      manifestToVersion[write.versionFile] = write.version;
-    }
-    return [
-      ...applyRustWorkspaceDependencyUpdates(cwd, manifestToVersion),
-      ...ensureCargoLockUpToDate(cwd),
-    ];
-  },
 };
+
+function rustStrategyWithDependencyUpdates(
+  updates: RustDependencyUpdates,
+): VersionStrategy {
+  return {
+    ...rustVersionFiles,
+    propagateDependentPatchImpacts(
+      cwd: string,
+      packages: StrategyPackagePlanContext[],
+    ): string[] {
+      const manifestToVersion: Record<string, string> = {};
+      const candidateManifests: string[] = [];
+      const manifestToPath = new Map<string, string>();
+      for (const pkg of packages) {
+        const manifest = pkg.versionFile;
+        if (
+          path.posix.basename(normalizeSlashPath(manifest)) !== "Cargo.toml"
+        ) {
+          continue;
+        }
+        candidateManifests.push(manifest);
+        manifestToPath.set(manifest, pkg.packagePath);
+        if (pkg.nextVersion) {
+          manifestToVersion[manifest] = pkg.nextVersion;
+        }
+      }
+      const impactedManifests = detectRustDependencyImpact(
+        cwd,
+        manifestToVersion,
+        candidateManifests,
+        updates,
+      );
+      return impactedManifests
+        .map((manifest) => manifestToPath.get(manifest))
+        .filter((pkgPath): pkgPath is string => Boolean(pkgPath))
+        .sort((a, b) => a.localeCompare(b));
+    },
+    finalizeVersionWrites(
+      cwd: string,
+      writes: StrategyVersionWriteContext[],
+    ): string[] {
+      const manifestToVersion: Record<string, string> = {};
+      for (const write of writes) {
+        if (
+          path.posix.basename(normalizeSlashPath(write.versionFile)) !==
+          "Cargo.toml"
+        ) {
+          continue;
+        }
+        manifestToVersion[write.versionFile] = write.version;
+      }
+      return [
+        ...applyRustWorkspaceDependencyUpdates(cwd, manifestToVersion, updates),
+        ...ensureCargoLockUpToDate(cwd),
+      ];
+    },
+  };
+}
+
+export const rustVersionStrategy = rustStrategyWithDependencyUpdates("by-name");
+export const rustPathOnlyVersionStrategy =
+  rustStrategyWithDependencyUpdates("path-only");
