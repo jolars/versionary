@@ -53,6 +53,10 @@ workflows.
 - [x] Support clearer per-package release previews in `plan` output.
 - [x] Handle complex inter-package dependency scenarios (e.g. A depends on B,
       both updated in same release). Like Cargo workspaces.
+- [ ] Make `path-only` the default for Rust dependency updates in Versionary
+      2.0. First, support versioned path dependencies inherited from
+      `[workspace.dependencies]` and update their requirements in the workspace
+      manifest that declares them.
 - [ ] Normalize package paths in config and `.versionary-manifest.json` so
       equivalent forms (e.g. `"ts/"` vs `"ts"`) don't accumulate stale
       release-target entries when a config key is renamed
