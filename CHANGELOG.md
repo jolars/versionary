@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.13.0](https://github.com/jolars/versionary/compare/v1.12.0...v1.13.0) (2026-12-17)
+
+### Features
+
+- summarize release plans and outcomes on pull requests ([`d6b12ed`](https://github.com/jolars/versionary/commit/d6b12edd28aac2ce9e1131c1cd5974800e310671))
+- credit contributors in GitHub releases ([`3539528`](https://github.com/jolars/versionary/commit/3539528a0969c9a369003fc871db39dd4d2cb1f3))
+
+### Bug Fixes
+
+- prepare a corrective PR for stale releases ([`d54f479`](https://github.com/jolars/versionary/commit/d54f479fbb85adba2f73e47bb1a2d04326c32487))
+
 ## [1.12.0](https://github.com/jolars/versionary/compare/v1.11.1...v1.12.0) (2026-12-17)
 
 ### Features
