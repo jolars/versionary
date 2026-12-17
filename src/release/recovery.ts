@@ -1,15 +1,10 @@
 import { gitText } from "../git/worktree.js";
+import type { ScmReleaseMetadataInput } from "../scm/types.js";
 import type { VersionaryScmReleaseMetadataResult } from "../types/plugins.js";
 
 export type TagStepResult = "created" | "exists";
 
-export interface ReleaseTargetInput {
-  tag: string;
-  version: string;
-  notes: string;
-  draft?: boolean;
-  makeLatest?: "true" | "false" | "legacy";
-}
+export type ReleaseTargetInput = ScmReleaseMetadataInput;
 
 export interface ReleaseExecutionContext {
   sha?: string;

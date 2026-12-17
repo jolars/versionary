@@ -77,6 +77,8 @@
       "type": "boolean"
     },
     "include-commit-authors": {
+      "default": true,
+      "description": "Append contributor credits to GitHub release notes.",
       "type": "boolean"
     },
     "exclude-paths": {

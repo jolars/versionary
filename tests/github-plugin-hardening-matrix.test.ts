@@ -9,6 +9,7 @@ type Pull = {
 };
 
 interface MockGitHubApi {
+  graphql: ReturnType<typeof vi.fn>;
   pulls: {
     list: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
@@ -30,6 +31,7 @@ let octokitCtorCalls: Array<{ auth?: string }> = [];
 
 vi.mock("@octokit/rest", () => {
   class MockOctokit {
+    graphql = (...args: unknown[]) => mockApi.graphql(...args);
     pulls = {
       list: (...args: unknown[]) => mockApi.pulls.list(...args),
       update: (...args: unknown[]) => mockApi.pulls.update(...args),
@@ -87,6 +89,7 @@ function pr(number: number): Pull {
 
 function createDefaultMockApi(): MockGitHubApi {
   return {
+    graphql: vi.fn(async () => ({ repository: {} })),
     pulls: {
       list: vi.fn(async () => ({ data: [] })),
       update: vi.fn(async () => ({ data: pr(12) })),
@@ -532,6 +535,82 @@ describe("github plugin hardening matrix", () => {
       url: "https://github.com/owner/repo/releases/tag/v1.2.3",
     });
   });
+
+  it.each([true, false])(
+    "publishes contributor credits when GitHub account lookup succeeds: %s",
+    async (lookupSucceeds) => {
+      process.env.GITHUB_REPOSITORY = "owner/repo";
+      process.env.GITHUB_TOKEN = "token";
+      mockApi.repos.getReleaseByTag.mockRejectedValueOnce({ status: 404 });
+      if (lookupSucceeds) {
+        mockApi.graphql.mockResolvedValueOnce({
+          repository: {
+            commit0: {
+              authors: {
+                nodes: [
+                  { email: "alice@example.test", user: { login: "alice" } },
+                  { email: "alias@example.test", user: { login: "alice" } },
+                  { email: "ada@example.test", user: { login: "ada" } },
+                  { email: "bob@example.test", user: null },
+                ],
+              },
+            },
+          },
+        });
+      } else {
+        mockApi.graphql.mockRejectedValueOnce({ status: 503 });
+      }
+
+      const commit = "a".repeat(40);
+      await createGitHubPlugin().createReleaseMetadata?.(
+        {
+          ...releaseInput,
+          contributors: {
+            commits: [commit],
+            authors: [
+              {
+                name: "Alice",
+                email: "alice@example.test",
+                canonicalEmail: "alice@example.test",
+              },
+              {
+                name: "Alice",
+                email: "alias@example.test",
+                canonicalEmail: "alice@example.test",
+              },
+              {
+                name: "Ada",
+                email: "ada@example.test",
+                canonicalEmail: "ada@example.test",
+              },
+              {
+                name: "Bob",
+                email: "bob@example.test",
+                canonicalEmail: "bob@example.test",
+              },
+            ],
+          },
+        },
+        { cwd: process.cwd() },
+      );
+      expect(mockApi.graphql).toHaveBeenCalledWith(
+        expect.stringContaining("authors(first: 100)"),
+        expect.objectContaining({
+          owner: "owner",
+          repo: "repo",
+          commit0: commit,
+        }),
+      );
+      const names = lookupSucceeds
+        ? "- @ada\n- @alice\n- Bob"
+        : "- Ada\n- Alice\n- Bob";
+      expect(mockApi.repos.createRelease).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: `${releaseInput.notes}\n\n## Contributors\n\n${names}`,
+        }),
+      );
+    },
+  );
 
   it("creates draft release metadata when requested", async () => {
     process.env.GITHUB_REPOSITORY = "owner/repo";

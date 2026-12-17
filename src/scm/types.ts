@@ -54,6 +54,12 @@ export interface ScmReleaseMetadataInput {
   notes: string;
   draft?: boolean;
   makeLatest?: "true" | "false" | "legacy";
+  contributors?: ScmReleaseContributors;
+}
+
+export interface ScmReleaseContributors {
+  commits: string[];
+  authors: { name: string; email: string; canonicalEmail: string }[];
 }
 
 export interface ScmReleaseMetadataResult {

@@ -11,6 +11,7 @@ import {
 import { resolveVersionStrategy } from "../strategy/resolve.js";
 import type { VersionaryConfig } from "../types/config.js";
 import type { VersionaryPluginContext } from "../types/plugins.js";
+import { collectReleaseContributors } from "./contributors.js";
 import {
   failOnStaleReleases,
   findStaleReleases,
@@ -511,6 +512,9 @@ export async function runReleaseDetailed(
   }
 
   const scmClient = getScmClient();
+  const intentByPath = new Map(
+    intents.map((intent) => [intent.target.path, intent]),
+  );
 
   const releases: PublishedReleaseTarget[] = [];
   const referenceReleases: {
@@ -553,12 +557,31 @@ export async function runReleaseDetailed(
       notesSha,
     );
     const references = extractClosingReferencesFromNotes(releaseNotes);
+    let contributors: ReturnType<typeof collectReleaseContributors>;
+    if (
+      scmClient.provider === "github" &&
+      reviewed["include-commit-authors"] !== false
+    ) {
+      try {
+        contributors = collectReleaseContributors(
+          cwd,
+          target.path,
+          notesSha ?? head,
+          intentByPath.get(target.path),
+        );
+      } catch {
+        options.logger?.warn(
+          `Could not collect contributors for ${target.tag}. Publishing the release without contributor credits.`,
+        );
+      }
+    }
     const outcome = await executeIdempotentReleaseTarget(
       cwd,
       {
         tag: target.tag,
         version: target.version,
         notes: releaseNotes,
+        ...(contributors && { contributors }),
         draft: resolveTargetReleaseDraft(loaded.config, target.path),
         makeLatest: resolveTargetReleaseLatest(loaded.config, target.path)
           ? "true"

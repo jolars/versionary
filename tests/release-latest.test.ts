@@ -3,9 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ScmReleaseMetadataInput } from "../src/scm/types.js";
 
 const { createReleaseMetadata } = vi.hoisted(() => ({
-  createReleaseMetadata: vi.fn(async (input: { tag: string }) => ({
+  createReleaseMetadata: vi.fn(async (input: ScmReleaseMetadataInput) => ({
     url: `https://example.test/releases/${input.tag}`,
     status: "created" as const,
   })),
@@ -40,6 +41,7 @@ function setupRepo(
   latest: boolean | undefined,
   rootLatest: boolean | undefined,
   childLatest: boolean | undefined,
+  includeCommitAuthors?: boolean,
 ): string {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "versionary-latest-"),
@@ -63,6 +65,7 @@ function setupRepo(
       "review-mode": mode,
       "monorepo-mode": "independent",
       "release-latest": latest,
+      "include-commit-authors": includeCommitAuthors,
       packages: {
         ".": { "release-latest": rootLatest },
         "packages/child": { "release-latest": childLatest },
@@ -158,7 +161,7 @@ describe.each(["pr", "direct"] as const)(
         expected: ["false", "true"],
       },
     ])("publishes with $name", async ({ latest, root, child, expected }) => {
-      const cwd = setupRepo(mode, latest, root, child);
+      const cwd = setupRepo(mode, latest, root, child, false);
       if (mode === "pr") {
         const prepared = prepareReleasePr(cwd);
         git(cwd, "checkout", "main");
@@ -172,11 +175,70 @@ describe.each(["pr", "direct"] as const)(
 
       expect(result.action).toBe("release-published");
       expect(createReleaseMetadata).toHaveBeenCalledTimes(2);
+      expect(
+        createReleaseMetadata.mock.calls.every(
+          ([input]) => !input.contributors,
+        ),
+      ).toBe(true);
       for (const [index, tag] of ["v1.0.1", "child-v1.0.1"].entries()) {
         expect(createReleaseMetadata).toHaveBeenCalledWith(
-          expect.objectContaining({ tag, makeLatest: expected[index] }),
+          expect.objectContaining({
+            tag,
+            makeLatest: expected[index],
+            notes: expect.not.stringContaining("## Contributors"),
+          }),
           expect.objectContaining({ cwd }),
         );
+      }
+    });
+
+    it("appends package contributor credits to GitHub release notes by default", async () => {
+      const cwd = setupRepo(mode, undefined, undefined, undefined);
+      write(
+        cwd,
+        ".mailmap",
+        "Alice Example <alice@example.test> <alias@example.test>\n",
+      );
+      write(cwd, "README.md", "Project documentation\n");
+      git(cwd, "add", ".mailmap", "README.md");
+      git(
+        cwd,
+        "commit",
+        "--author=Alice Alias <alias@example.test>",
+        "-m",
+        "docs: describe the project",
+        "-m",
+        "Co-authored-by: Ada Example <ada@example.test>\nCo-authored-by: Dependabot[bot] <100+dependabot[bot]@users.noreply.github.com>",
+      );
+      git(cwd, "push", "origin", "main");
+      if (mode === "pr") {
+        const prepared = prepareReleasePr(cwd);
+        git(cwd, "checkout", "main");
+        git(cwd, "merge", "--no-ff", prepared.branch);
+        git(cwd, "push", "origin", "main");
+      }
+
+      const publish = () =>
+        mode === "direct" ? runDirectRelease(cwd) : runReleaseDetailed(cwd);
+      expect((await publish()).action).toBe("release-published");
+      const credits = [
+        [
+          "v1.0.1",
+          "CHANGELOG.md",
+          ["Ada Example", "Alice Example", "Test User"],
+        ],
+        ["child-v1.0.1", "packages/child/CHANGELOG.md", ["Test User"]],
+      ] as const;
+      for (const [tag, changelog, names] of credits) {
+        const release = createReleaseMetadata.mock.calls.find(
+          ([input]) => input.tag === tag,
+        )?.[0];
+        expect(
+          release?.contributors?.authors.map(({ name }) => name).sort(),
+        ).toEqual(names);
+        expect(
+          fs.readFileSync(path.join(cwd, changelog), "utf8"),
+        ).not.toContain("## Contributors");
       }
     });
   },

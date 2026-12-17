@@ -46,7 +46,7 @@ is the single source of truth for the config shape.
 | `allow-stable-major`         | boolean               | `false`                  | Allow a breaking `0.y.z` release to become `1.0.0`. See [pre-1.0 policy](/guide/versioning#pre-1-0-policy). |
 | `exclude-paths`              | string[]              | —                        | Glob/path prefixes whose changes don't, on their own, count toward a bump. Applies repo-wide and to every package. |
 | `commit-overrides`           | object                | —                        | Exclusions or replacement messages keyed by full commit SHA. See [commit overrides](#commit-overrides). |
-| `include-commit-authors`     | boolean               | —                        | Accepted by the schema; not yet wired into changelog rendering. |
+| `include-commit-authors`     | boolean               | `true`                   | Append contributor credits to GitHub release notes. |
 
 ### `release-pr-checks`
 
@@ -64,6 +64,23 @@ Versionary skips checks only when the event identifies a release branch in the
 same repository. Ordinary PRs, fork PRs, pushes after merging, and unknown event
 contexts keep checks enabled. Direct release mode always runs checks. Invalid
 configuration fails the decision command rather than producing a skip result.
+
+### `include-commit-authors`
+
+Versionary appends a **Contributors** section to GitHub releases by default.
+Set `"include-commit-authors": false` to omit the section. The option works
+with both release PRs and direct releases. It leaves tracked changelogs and
+external release handoffs unchanged.
+
+Each release credits authors and people named in `Co-authored-by` trailers
+from the commits considered for that release. In a monorepo, each package
+release uses its own commit range and path filters. Versionary applies
+`.mailmap` aliases, lists each name once, and skips merge commits, automated
+release commits, and identities marked `[bot]`. Versionary uses `@mentions`
+when GitHub links a commit author or co-author to an account, and falls back
+to Git display names when no account is available. GitHub uses the mentions
+to show contributor avatars on the release page. Versionary omits the section
+when there are no eligible contributors.
 
 ### `commit-overrides`
 

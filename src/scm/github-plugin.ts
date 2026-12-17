@@ -1,5 +1,6 @@
 import { Octokit } from "@octokit/rest";
 import type { VersionaryPluginRuntime } from "../types/plugins.js";
+import { renderGitHubContributors } from "./github-contributors.js";
 import type {
   ScmClient,
   ScmClientContext,
@@ -472,7 +473,7 @@ export function createGitHubPlugin(): VersionaryPluginRuntime & ScmClient {
     },
     async createReleaseMetadata(
       input: ScmReleaseMetadataInput,
-      _context: ScmClientContext,
+      context: ScmClientContext,
     ): Promise<ScmReleaseMetadataResult> {
       const repo = getRepoFromEnv();
       const octokit = new Octokit({ auth: getGitHubToken() });
@@ -491,6 +492,14 @@ export function createGitHubPlugin(): VersionaryPluginRuntime & ScmClient {
           );
         }
       }
+      const credits = input.contributors
+        ? await renderGitHubContributors(
+            octokit,
+            repo,
+            input.contributors,
+            (message) => context.logger?.warn(message),
+          )
+        : "";
       let data: Awaited<ReturnType<typeof octokit.repos.createRelease>>["data"];
       try {
         const response = await octokit.repos.createRelease({
@@ -498,7 +507,7 @@ export function createGitHubPlugin(): VersionaryPluginRuntime & ScmClient {
           repo: repo.repo,
           tag_name: input.tag,
           name: input.tag,
-          body: input.notes,
+          body: input.notes + credits,
           draft: input.draft ?? false,
           make_latest: input.makeLatest,
         });

@@ -3,6 +3,9 @@
 globalThis.fetch = async (url, options) => {
   const pathname = new URL(url).pathname;
   const method = options?.method ?? "GET";
+  if (method === "POST" && pathname === "/graphql") {
+    return Response.json({ data: { repository: {} } });
+  }
   if (method === "GET" && pathname.includes("/releases/tags/")) {
     return Response.json({ message: "Not Found" }, { status: 404 });
   }
