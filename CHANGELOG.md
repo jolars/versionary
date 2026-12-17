@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.12.0](https://github.com/jolars/versionary/compare/v1.11.1...v1.12.0) (2026-12-17)
+
+### Features
+
+- support path-only Rust dependency updates ([`d2d01f5`](https://github.com/jolars/versionary/commit/d2d01f581b0d304e152e4b3cd28ea180665cdccc))
+- support tag-only package releases ([`dbe7a4e`](https://github.com/jolars/versionary/commit/dbe7a4e9f5068783e122b97be9e2871445dba6a9))
+
+### Bug Fixes
+
+- block stale release PRs before publishing ([`a9be228`](https://github.com/jolars/versionary/commit/a9be228a6725e617459d67f8d8df00fa294aeb08))
+
 ## [1.11.1](https://github.com/jolars/versionary/compare/v1.11.0...v1.11.1) (2026-12-01)
 
 ### Bug Fixes
