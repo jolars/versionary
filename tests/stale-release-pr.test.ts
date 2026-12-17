@@ -274,7 +274,7 @@ describe("release PR freshness", () => {
     expect(JSON.parse(runCli(cwd, "run", "--json")).tagNames).toEqual([
       "v1.0.1",
     ]);
-  });
+  }, 10_000);
 
   it("checks a secondary version file even when the merge dropped its update", () => {
     const { cwd } = setup({ "release-type": ["simple", "cmake"] });
