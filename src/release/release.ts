@@ -28,6 +28,7 @@ import {
   type ReleaseTargetOutcome,
   type TagStepResult,
 } from "./recovery.js";
+import { reportReleaseReviewOutcome } from "./review-outcome.js";
 import {
   hasLocalTag,
   hasReleaseStateChangeAtHead,
@@ -609,6 +610,15 @@ export async function runReleaseDetailed(
         references,
       });
     }
+  }
+
+  if (loaded.config["review-mode"] !== "direct") {
+    await reportReleaseReviewOutcome(cwd, intents, {
+      releases: releases.map((outcome) => ({
+        tag: outcome.tag,
+        url: "url" in outcome ? outcome.url : undefined,
+      })),
+    });
   }
 
   if (

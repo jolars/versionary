@@ -245,6 +245,9 @@ describe("separate release PR preparation", () => {
 
     expect(prepared).toHaveLength(1);
     expect(prepared[0]?.packagePaths).toEqual(["packages/a", "packages/b"]);
+    expect(prepared[0]?.body).toContain(
+      "- `packages/b` follows release bumps from `packages/a`.",
+    );
     expect(prepared[0]?.targets).toEqual([
       {
         path: "packages/a",
@@ -318,6 +321,12 @@ describe("separate release PR preparation", () => {
 
     expect(prepared).toHaveLength(1);
     expect(prepared[0]?.packagePaths).toEqual(["packages/a", "packages/b"]);
+    expect(prepared[0]?.body).toContain(
+      "These packages share generated files and must merge together.",
+    );
+    expect(prepared[0]?.body).toContain(
+      "| `packages/a` | 1.0.0 | 1.0.1 | `a-v1.0.1` |",
+    );
     expect(
       git(
         cwd,

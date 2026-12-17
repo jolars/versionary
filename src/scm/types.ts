@@ -48,6 +48,15 @@ export interface ScmCloseReviewRequestResult {
   url?: string;
 }
 
+export interface ScmReleaseReviewOutcomeInput {
+  baseBranch: string;
+  headBranch: string;
+  mergeSha: string;
+  outcome:
+    | { releases: { tag: string; url?: string }[] }
+    | { correctiveUrl: string };
+}
+
 export interface ScmReleaseMetadataInput {
   tag: string;
   version: string;
@@ -98,6 +107,10 @@ export interface ScmClient {
     input: ScmCloseReviewRequestInput,
     context: ScmClientContext,
   ) => Promise<ScmCloseReviewRequestResult>;
+  reportReleaseReviewOutcome?: (
+    input: ScmReleaseReviewOutcomeInput,
+    context: ScmClientContext,
+  ) => Promise<void>;
   createReleaseMetadata: (
     input: ScmReleaseMetadataInput,
     context: ScmClientContext,

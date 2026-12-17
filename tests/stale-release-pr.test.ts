@@ -82,6 +82,51 @@ afterEach(() => {
 });
 
 describe("release PR freshness", () => {
+  it("summarizes the proposed merge and comments on the merged PR after publishing", () => {
+    const { cwd, origin } = setup();
+    commit(cwd, "feat: first feature");
+    const release = prepareReleasePr(cwd);
+    git(cwd, "checkout", "main");
+    commit(cwd, "docs: landed while reviewing the release");
+    git(cwd, "checkout", "-b", "tested-merge");
+    const tested = merge(cwd, release.branch);
+    const summary = path.join(path.dirname(cwd), "summary.md");
+    const comment = path.join(path.dirname(cwd), "comment.jsonl");
+
+    runCliWithEnv(
+      cwd,
+      { GITHUB_EVENT_NAME: "pull_request", GITHUB_STEP_SUMMARY: summary },
+      "release",
+      "--dry-run",
+    );
+    expect(fs.readFileSync(summary, "utf8")).toContain(
+      "## Release plan checked",
+    );
+    expect(fs.readFileSync(summary, "utf8")).toContain(tested.slice(0, 7));
+    expect(fs.readFileSync(summary, "utf8")).toContain("v1.1.0");
+    expect(git(origin, "tag", "--list")).toBe("v1.0.0");
+    expect(fs.existsSync(comment)).toBe(false);
+
+    git(cwd, "checkout", "main");
+    // Apply the single release commit the same way a rebase merge does.
+    git(cwd, "cherry-pick", release.branch);
+    const rebased = git(cwd, "rev-parse", "HEAD");
+    const publishEnv = {
+      ...pushEnv,
+      TEST_MERGED_RELEASE_SHA: rebased,
+      TEST_RELEASE_BRANCH: release.branch,
+      TEST_RELEASE_COMMENT_FILE: comment,
+    };
+    runCliWithEnv(cwd, publishEnv, "run", "--json");
+    const published = fs.readFileSync(comment, "utf8");
+    expect(JSON.parse(published).body).toContain(
+      "[`v1.1.0`](https://example.test/releases/v1.1.0)",
+    );
+    expect(git(origin, "rev-parse", "v1.1.0")).toBe(rebased);
+    runCliWithEnv(cwd, publishEnv, "run", "--json");
+    expect(fs.readFileSync(comment, "utf8")).toBe(published);
+  });
+
   it.each([false, true])(
     "blocks a late fix with the same version and regenerates the release (squash=%s)",
     (squash) => {
@@ -95,9 +140,21 @@ describe("release PR freshness", () => {
       const stale = merge(cwd, release.branch, squash);
       git(cwd, "push", "origin", "main");
 
-      expect(() => runCli(cwd, "release", "--dry-run")).toThrow(
-        /include the late fix/,
-      );
+      const summary = path.join(path.dirname(cwd), "summary.md");
+      const comment = path.join(path.dirname(cwd), "comment.jsonl");
+      expect(() =>
+        runCliWithEnv(
+          cwd,
+          { GITHUB_EVENT_NAME: "pull_request", GITHUB_STEP_SUMMARY: summary },
+          "release",
+          "--dry-run",
+        ),
+      ).toThrow(/include the late fix/);
+      const checkSummary = fs.readFileSync(summary, "utf8");
+      expect(checkSummary).toContain("## Release plan is stale");
+      expect(checkSummary).toContain("Release notes changed in CHANGELOG.md.");
+      expect(checkSummary).toContain("include the late fix");
+      expect(checkSummary).toContain("refresh the release PR");
       git(cwd, "tag", "ci-snapshot", stale);
       const prepared = git(cwd, "rev-parse", release.branch);
       expect(
@@ -114,7 +171,19 @@ describe("release PR freshness", () => {
       expect(git(origin, "branch", "--list", release.branch)).toBe("");
       expect(git(cwd, "status", "--short")).toBe("");
       expect(
-        JSON.parse(runCliWithEnv(cwd, pushEnv, "run", "--json")),
+        JSON.parse(
+          runCliWithEnv(
+            cwd,
+            {
+              ...pushEnv,
+              TEST_MERGED_RELEASE_SHA: stale,
+              TEST_RELEASE_BRANCH: release.branch,
+              TEST_RELEASE_COMMENT_FILE: comment,
+            },
+            "run",
+            "--json",
+          ),
+        ),
       ).toMatchObject({
         action: "pr-prepared",
         message: expect.stringContaining("Prepared corrective release PR"),
@@ -124,6 +193,9 @@ describe("release PR freshness", () => {
         reviewUrl: "https://example.test/pull/1",
         reviewRequests: [{ status: "recovered", targets: [{ tag: "v1.1.0" }] }],
       });
+      expect(JSON.parse(fs.readFileSync(comment, "utf8")).body).toContain(
+        "[corrective release PR](https://example.test/pull/1)",
+      );
       expect(git(cwd, "rev-parse", "HEAD")).toBe(stale);
       expect(git(origin, "tag", "--list")).toBe("v1.0.0");
       expect(git(origin, "rev-parse", release.branch)).toBe(

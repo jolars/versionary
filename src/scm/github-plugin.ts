@@ -12,6 +12,7 @@ import type {
   ScmReleaseReferenceCommentsInput,
   ScmReleaseReferenceCommentsRelease,
   ScmReleaseReferenceCommentsResult,
+  ScmReleaseReviewOutcomeInput,
   ScmReviewRequestInput,
   ScmReviewRequestResult,
   ScmReviewRequestSummary,
@@ -231,6 +232,46 @@ function renderReleaseReferenceCommentBody(
     .map((release) => `- ${renderReleaseLink(release)}`)
     .join("\n");
   return `This is included in the following releases: :tada:\n\n${bullets}\n\n${footer}`;
+}
+
+const RELEASE_OUTCOME_MARKER = "<!-- versionary-release-outcome -->";
+
+async function findReleaseOutcomeComment(octokit: Octokit, pullId: string) {
+  type Comment = { id: string; body: string; viewerDidAuthor: boolean };
+  type Page = {
+    node: {
+      comments: {
+        nodes: (Comment | null)[];
+        pageInfo: { hasPreviousPage: boolean; startCursor: string | null };
+      };
+    };
+  };
+  let before: string | null = null;
+  do {
+    const page: Page = await retryGitHubRead(() =>
+      octokit.graphql<Page>(
+        `query($id: ID!, $before: String) {
+          node(id: $id) {
+            ... on PullRequest {
+              comments(last: 100, before: $before) {
+                nodes { id body viewerDidAuthor }
+                pageInfo { hasPreviousPage startCursor }
+              }
+            }
+          }
+        }`,
+        { id: pullId, before },
+      ),
+    );
+    const { nodes, pageInfo } = page.node.comments;
+    const existing = nodes.find(
+      (comment) =>
+        comment?.viewerDidAuthor &&
+        comment.body.startsWith(RELEASE_OUTCOME_MARKER),
+    );
+    if (existing) return existing;
+    before = pageInfo.hasPreviousPage ? pageInfo.startCursor : null;
+  } while (before);
 }
 
 export function createGitHubPlugin(): VersionaryPluginRuntime & ScmClient {
@@ -470,6 +511,58 @@ export function createGitHubPlugin(): VersionaryPluginRuntime & ScmClient {
         number: updated.number,
         url: updated.html_url,
       };
+    },
+    async reportReleaseReviewOutcome(input: ScmReleaseReviewOutcomeInput) {
+      const repo = getRepoFromEnv();
+      const octokit = new Octokit({ auth: getGitHubToken() });
+      const { data: pulls } = await retryGitHubRead(() =>
+        octokit.repos.listPullRequestsAssociatedWithCommit({
+          ...repo,
+          commit_sha: input.mergeSha,
+          per_page: 100,
+        }),
+      );
+      const matches = pulls.filter(
+        (pull) =>
+          pull.merged_at &&
+          pull.merge_commit_sha === input.mergeSha &&
+          pull.base.ref === input.baseBranch &&
+          pull.head.ref === input.headBranch &&
+          pull.head.repo?.full_name.toLowerCase() ===
+            repoRef(repo).toLowerCase(),
+      );
+      if (matches.length !== 1) return;
+      const [pull] = matches;
+
+      const outcome = input.outcome;
+      const tagUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repoRef(repo)}/releases/tag/`;
+      const status =
+        "correctiveUrl" in outcome
+          ? `This release plan was stale when it merged. Review the [corrective release PR](${outcome.correctiveUrl}).`
+          : [
+              "Versionary published these tags.",
+              "",
+              ...outcome.releases.map(
+                ({ tag, url }) =>
+                  `- [\`${tag}\`](${url ?? tagUrl + encodeURIComponent(tag)})`,
+              ),
+            ].join("\n");
+      const body = `${RELEASE_OUTCOME_MARKER}\n\n${status}`;
+      const existing = await findReleaseOutcomeComment(octokit, pull.node_id);
+      if (!existing) {
+        await octokit.issues.createComment({
+          ...repo,
+          issue_number: pull.number,
+          body,
+        });
+      } else if (existing.body !== body) {
+        await octokit.graphql(
+          `mutation($id: ID!, $body: String!) {
+            updateIssueComment(input: { id: $id, body: $body }) { clientMutationId }
+          }`,
+          { id: existing.id, body },
+        );
+      }
     },
     async createReleaseMetadata(
       input: ScmReleaseMetadataInput,

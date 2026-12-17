@@ -69,6 +69,7 @@ describe("review request body rendering", () => {
       },
     ]);
 
+    expect(body).toContain("**Release plan** · 1.2.2 → 1.2.3 (`v1.2.3`)");
     expect(body).toMatch(/^## .+\n\n### Features\n\n- /mu);
   });
 
@@ -262,6 +263,13 @@ describe("review request body rendering", () => {
       process.env.GITHUB_REPOSITORY = prevRepo;
     }
 
+    expect(body).toMatch(/^## Release plan\n/u);
+    expect(body).toContain(
+      "| `packages/a` | 1.2.2 | 1.3.0 | `packages-a-v1.3.0` |",
+    );
+    expect(body).toContain(
+      "- `packages/b` releases alongside `packages/a` because its dependencies change.",
+    );
     expect(body).toContain(
       "## [packages/a: 1.3.0](https://github.com/jolars/versionary/compare/packages-a-v1.2.2...packages-a-v1.3.0)",
     );

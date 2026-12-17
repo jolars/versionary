@@ -20,6 +20,8 @@ jobs:
         node-version: [20, 22, 24]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.node-version == 24 && '0' || '1' }}
 
       - uses: pnpm/action-setup@v6.1.1
 
@@ -39,6 +41,14 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Check release plan
+        if: github.event_name == 'pull_request' && matrix.node-version == 24
+        run: |
+          decision="$(pnpm --silent run ci --json)"
+          if jq -e '.isReleasePr == true' <<< "$decision" >/dev/null; then
+            pnpm release --dry-run
+          fi
 
   lint:
     name: Lint and generated files

@@ -74,6 +74,10 @@ commands (`verify`, `plan`, `changelog`, `pr`, `release`).
    GitHub Release.
 6. A separate, release-triggered workflow publishes to your registry.
 
+The release PR shows the planned version changes and tags above the release
+notes. When packages release together, the plan also lists dependency updates or
+shared generated files that tie them together.
+
 In a separate-PR monorepo, steps 2–5 happen independently for each package or
 coupled cohort. Merging one package PR does not require merging the others.
 
@@ -94,8 +98,16 @@ corrective PR manually, run `versionary pr` from the base branch.
 
 To catch a stale plan before merging, run `versionary release --dry-run` against
 the tested merge commit for release PRs. Check out the full history and tags, and
-install the tools Versionary needs to regenerate the release files.
+install the tools Versionary needs to regenerate the release files. On GitHub
+Actions, the check writes a job summary with the tested commit and any changes
+that made the plan stale. Require the check and an up-to-date branch if you want
+to block merges when the base branch advances.
 See the [release PR workflow example](https://github.com/jolars/versionary/blob/main/examples/release-pr-ci.yml).
+
+On GitHub Actions push runs, Versionary comments on the merged release PR with
+links to the tags or GitHub Releases it published. If it opens a corrective PR
+instead, the comment links to that PR. The workflow token needs permission to
+write pull requests.
 
 In `direct` mode, steps 2–5 happen in one invocation. Versionary writes the
 release commit to the triggering branch and publishes it immediately after the

@@ -12,6 +12,7 @@ import {
   prependChangelog,
   renderReleasePlanChangelog,
 } from "../release/changelog.js";
+import { writeReleaseCheckSummary } from "../release/check-summary.js";
 import { runDirectRelease } from "../release/direct.js";
 import {
   findStaleReleases,
@@ -44,6 +45,7 @@ import {
   runRelease,
   runReleaseDetailed,
 } from "../release/release.js";
+import { reportReleaseReviewOutcome } from "../release/review-outcome.js";
 import {
   hasFullyUntaggedPendingRelease,
   hasLocalTag,
@@ -355,6 +357,14 @@ async function prepareCorrectiveReviewRequest(
       recovered: true,
     },
   );
+  const correctiveUrl = reviewRequests[0]?.reviewUrl;
+  if (correctiveUrl && !flags["dry-run"]) {
+    await reportReleaseReviewOutcome(
+      cwd,
+      stale.flatMap(({ intents }) => intents),
+      { correctiveUrl },
+    );
+  }
   const action = flags["dry-run"]
     ? "pr-dry-run"
     : reviewRequests.some((request) => request.status === "recovered")
@@ -932,17 +942,18 @@ async function dispatchCommand(
 
   if (command === "release") {
     if (flags["dry-run"]) {
-      const result = await runReleaseDetailed(process.cwd(), {
+      const cwd = process.cwd();
+      const result = await runReleaseDetailed(cwd, {
         logger,
         "dry-run": true,
+      }).catch((error: unknown) => {
+        writeReleaseCheckSummary(cwd, { error });
+        throw error;
       });
-      if (result.action === "release-dry-run") {
-        console.log(result.message);
-      } else if (result.action === "release-skipped") {
-        console.log(result.reason);
-      } else {
-        console.log(result.message);
-      }
+      writeReleaseCheckSummary(cwd, { release: result });
+      console.log(
+        result.action === "release-skipped" ? result.reason : result.message,
+      );
       return 0;
     }
     const message = await runRelease(process.cwd());

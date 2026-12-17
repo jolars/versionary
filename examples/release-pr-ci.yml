@@ -28,6 +28,7 @@ jobs:
           command: ci
 
   release-plan:
+    name: Check release plan
     needs: ci
     if: github.event_name == 'pull_request' && needs.ci.outputs.is_release_pr == 'true'
     runs-on: ubuntu-latest
@@ -40,7 +41,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - run: npx --yes versionary release --dry-run
+      - name: Validate the proposed merge
+        run: npx --yes versionary release --dry-run
 
   test:
     needs: ci

@@ -705,6 +705,7 @@ export function prepareCorrectiveReleasePr(
     }
 
     let targets: ReleaseTargetState[] = [];
+    let highlights = "";
     if (plan.nextVersion) {
       const materialized = materializeCandidateChanges(worktree, plan, {
         baselineSha,
@@ -715,6 +716,7 @@ export function prepareCorrectiveReleasePr(
         replaces,
       });
       targets = materialized.targets;
+      highlights = materialized.highlights;
       const files = separate
         ? materialized.files
         : [
@@ -744,7 +746,16 @@ export function prepareCorrectiveReleasePr(
       .map(({ target }) => `\`${target.tag}\``)
       .join(", ");
     const body = targets.length
-      ? `Regenerates the pending release for ${previous} from the last published release state.\n\n${renderReviewRequestFooter()}`
+      ? `Regenerates the pending release for ${previous} from the last published release state.\n\n${renderSimpleReviewRequestBody(
+          plan.nextVersion ?? "",
+          plan.currentVersion,
+          plan.commits,
+          plan,
+          worktree,
+          highlights,
+          config,
+          targets,
+        )}`
       : `Restores the last published release state for ${previous}. There are no remaining releasable changes.\n\n${renderReviewRequestFooter()}`;
     return {
       branch,
@@ -1165,6 +1176,8 @@ export function prepareSeparateReleasePrs(
         worktree,
         materialized.highlights,
         loaded.config,
+        materialized.targets,
+        buildInitialReleaseCohorts(scopedPlan).length > 1,
       );
       prepared.push({
         branch,
@@ -1206,6 +1219,76 @@ export function prepareSeparateReleasePrs(
   }
 }
 
+function renderReleaseReviewPlan(
+  plan: ReleasePlan | null,
+  targets: ReleaseTargetState[],
+  config: VersionaryConfig | undefined,
+  previousVersion = "",
+  sharedFiles = false,
+): string {
+  const packages = new Map(plan?.packages?.map((pkg) => [pkg.path, pkg]));
+  const label = (packagePath: string) =>
+    `\`${(packagePath === "."
+      ? (plan?.packageName ?? packagePath)
+      : packagePath
+    )
+      .replaceAll("|", "\\|")
+      .replaceAll("`", "&#96;")}\``;
+  const currentVersion = (packagePath: string) =>
+    packages.get(packagePath)?.currentVersion ??
+    plan?.currentVersion ??
+    previousVersion;
+  if (targets.length === 1) {
+    const [target] = targets;
+    return `**Release plan** · ${target.path === "." ? "" : `${label(target.path)} `}${currentVersion(target.path)} → ${target.version} (\`${target.tag}\`)`;
+  }
+  if (targets.length === 0) return "";
+
+  const reasons = targets.flatMap((target) => {
+    if (!target.dependencies?.length) return [];
+    const follows = config?.packages?.[target.path]?.follows ?? [];
+    const followed = target.dependencies.filter((source) =>
+      follows.includes(source),
+    );
+    const dependencies = target.dependencies.filter(
+      (source) => !follows.includes(source),
+    );
+    return [
+      ...(followed.length
+        ? [
+            `- ${label(target.path)} follows release bumps from ${followed.map(label).join(", ")}.`,
+          ]
+        : []),
+      ...(dependencies.length
+        ? [
+            `- ${label(target.path)} releases alongside ${dependencies.map(label).join(", ")} because its dependencies change.`,
+          ]
+        : []),
+    ];
+  });
+  if (config?.["monorepo-mode"] === "fixed") {
+    reasons.push(
+      "- This repository releases these packages at the same version.",
+    );
+  }
+  if (sharedFiles) {
+    reasons.push(
+      "- These packages share generated files and must merge together.",
+    );
+  }
+  return [
+    "## Release plan",
+    "",
+    "| Package | Current | Next | Tag |",
+    "| --- | --- | --- | --- |",
+    ...targets.map(
+      (target) =>
+        `| ${label(target.path)} | ${currentVersion(target.path)} | ${target.version} | \`${target.tag}\` |`,
+    ),
+    ...(reasons.length ? ["", ...reasons] : []),
+  ].join("\n");
+}
+
 export function renderSimpleReviewRequestBody(
   version: string,
   previousVersion: string,
@@ -1214,7 +1297,20 @@ export function renderSimpleReviewRequestBody(
   cwd = process.cwd(),
   highlights = "",
   loadedConfig?: VersionaryConfig,
+  targets = plan
+    ? buildReleaseTargets(cwd, plan, loadedConfig ?? { version: 1 })
+    : [{ path: ".", version, tag: `v${version}` }],
+  sharedFiles = false,
 ): string {
+  const summary = renderReleaseReviewPlan(
+    plan,
+    targets,
+    loadedConfig,
+    previousVersion,
+    sharedFiles,
+  );
+  const withSummary = (notes: string) =>
+    summary ? `${summary}\n\n${notes}` : notes;
   // `cwd` can be a temporary worktree, whose basename would leak into the PR
   // body; the plan carries the repository-derived name.
   const rootPackageLabel = plan?.packageName ?? path.basename(cwd);
@@ -1271,9 +1367,9 @@ export function renderSimpleReviewRequestBody(
     sections.push(...packageSections);
     const bodySections = sections.join("\n\n");
     if (bodySections.length === 0) {
-      return renderReviewRequestFooter();
+      return withSummary(renderReviewRequestFooter());
     }
-    return `${bodySections}\n\n${renderReviewRequestFooter()}`;
+    return withSummary(`${bodySections}\n\n${renderReviewRequestFooter()}`);
   }
 
   // Honor the plan's changelog format (e.g. r-news) so manual notes, which are
@@ -1283,18 +1379,20 @@ export function renderSimpleReviewRequestBody(
   // high relative to the auto-generated sections.
   if (plan && plan.changelogFormat === "r-news") {
     const notes = renderReleasePlanChangelog(plan, { cwd, highlights });
-    return `${notes}\n\n${renderReviewRequestFooter()}`;
+    return withSummary(`${notes}\n\n${renderReviewRequestFooter()}`);
   }
 
-  return renderReleaseNotesSection(
-    {
-      currentVersion: previousVersion,
-      nextVersion: version,
-      commits,
-      cwd,
-      highlights,
-    },
-    { includeFooter: true },
+  return withSummary(
+    renderReleaseNotesSection(
+      {
+        currentVersion: previousVersion,
+        nextVersion: version,
+        commits,
+        cwd,
+        highlights,
+      },
+      { includeFooter: true },
+    ),
   );
 }
 
