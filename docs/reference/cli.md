@@ -35,6 +35,10 @@ In the default `pr` mode, it reads the last commit and dispatches:
 
 See [Release workflows](/guide/workflows) for what counts as a release commit.
 
+If the publish check finds a stale plan in PR review mode, `run` prepares a
+corrective release PR and returns a PR action such as `pr-prepared`. Tags and
+external release handoffs for the stale plan wait for the corrected PR to merge.
+
 With `release-mode: "external"`, `run` emits `release-ready` on a merged
 release commit and `release-waiting` on later commits until its expected tags
 exist. `releaseTargets` includes the saved `sha` and `notes` for each untagged

@@ -16,6 +16,8 @@ import { runDirectRelease } from "../release/direct.js";
 import {
   findStaleReleases,
   hasReleaseRecoveryAtHead,
+  type StaleRelease,
+  StaleReleaseError,
 } from "../release/freshness.js";
 import {
   hasExternalReleaseMode,
@@ -298,9 +300,82 @@ async function prepareCurrentSeparateReviewRequests(
   };
 }
 
+function skipOutdatedCorrection(
+  cwd: string,
+  ref: string,
+  flags: CliFlags,
+): boolean {
+  const [remoteSha] = gitText(cwd, "ls-remote", "--refs", "origin", ref).split(
+    "\t",
+  );
+  if (remoteSha === gitText(cwd, "rev-parse", "HEAD")) return false;
+
+  const message = `The push commit is no longer the tip of ${ref}. Skipping corrective release PR preparation.`;
+  if (flags.json) {
+    emitJson({
+      action: "release-skipped",
+      message,
+      releaseCreated: false,
+      tagNames: [],
+    });
+  } else {
+    console.log(message);
+  }
+  return true;
+}
+
+async function prepareCorrectiveReviewRequest(
+  cwd: string,
+  stale: StaleRelease[],
+  flags: CliFlags,
+  logger?: Console,
+  automatic = false,
+): Promise<void> {
+  const ref = process.env.GITHUB_REF;
+  const pushRef =
+    automatic &&
+    !flags["dry-run"] &&
+    process.env.GITHUB_EVENT_NAME === "push" &&
+    ref?.startsWith("refs/heads/")
+      ? ref
+      : undefined;
+  if (pushRef && skipOutdatedCorrection(cwd, pushRef, flags)) return;
+  const candidate = prepareCorrectiveReleasePr(
+    cwd,
+    stale.flatMap(({ intents }) => intents),
+    { logger, "dry-run": flags["dry-run"] },
+  );
+  if (pushRef && skipOutdatedCorrection(cwd, pushRef, flags)) return;
+  const reviewRequests = await reconcileSeparateReviewRequests(
+    cwd,
+    [candidate],
+    {
+      logger,
+      "dry-run": flags["dry-run"],
+      recovered: true,
+    },
+  );
+  const action = flags["dry-run"]
+    ? "pr-dry-run"
+    : reviewRequests.some((request) => request.status === "recovered")
+      ? "pr-prepared"
+      : "pr-up-to-date";
+  const message = flags["dry-run"]
+    ? `Dry run: would prepare corrective release PR on ${candidate.branch}.`
+    : action === "pr-prepared"
+      ? `Prepared corrective release PR on ${candidate.branch}.`
+      : `Corrective release PR on ${candidate.branch} is already up to date.`;
+  if (flags.json) {
+    emitJson(reviewResultPayload(action, message, reviewRequests));
+  } else {
+    printReviewResults(message, reviewRequests);
+  }
+}
+
 async function recoverPendingReleaseIfNeeded(
   flags: CliFlags,
   logger?: Console,
+  automatic = false,
 ): Promise<boolean> {
   const cwd = process.cwd();
   const loaded = loadConfig(cwd);
@@ -323,35 +398,7 @@ async function recoverPendingReleaseIfNeeded(
     }
   }
   if (stale.length > 0) {
-    const candidate = prepareCorrectiveReleasePr(
-      cwd,
-      stale.flatMap(({ intents }) => intents),
-      { logger, "dry-run": flags["dry-run"] },
-    );
-    const reviewRequests = await reconcileSeparateReviewRequests(
-      cwd,
-      [candidate],
-      {
-        logger,
-        "dry-run": flags["dry-run"],
-        recovered: true,
-      },
-    );
-    const action = flags["dry-run"]
-      ? "pr-dry-run"
-      : reviewRequests.some((request) => request.status === "recovered")
-        ? "pr-prepared"
-        : "pr-up-to-date";
-    const message = flags["dry-run"]
-      ? `Dry run: would prepare corrective release PR on ${candidate.branch}.`
-      : action === "pr-prepared"
-        ? `Prepared corrective release PR on ${candidate.branch}.`
-        : `Corrective release PR on ${candidate.branch} is already up to date.`;
-    if (flags.json) {
-      emitJson(reviewResultPayload(action, message, reviewRequests));
-    } else {
-      printReviewResults(message, reviewRequests);
-    }
+    await prepareCorrectiveReviewRequest(cwd, stale, flags, logger, automatic);
     return true;
   }
   if (
@@ -495,9 +542,11 @@ async function recoverPendingReleaseIfNeeded(
   return true;
 }
 
-async function main(): Promise<number> {
-  const [, , command, ...args] = process.argv;
-  const flags = parseFlags(args);
+async function dispatchCommand(
+  command: string | undefined,
+  args: string[],
+  flags: CliFlags,
+): Promise<number> {
   if (
     command === "run" &&
     hasExternalReleaseMode(loadConfig(process.cwd()).config)
@@ -655,7 +704,7 @@ async function main(): Promise<number> {
       return 0;
     }
 
-    if (await recoverPendingReleaseIfNeeded(flags, logger)) {
+    if (await recoverPendingReleaseIfNeeded(flags, logger, true)) {
       return 0;
     }
 
@@ -921,6 +970,31 @@ async function main(): Promise<number> {
     "  release [--dry-run] Publish release metadata for release commit context",
   );
   return 1;
+}
+
+async function main(): Promise<number> {
+  const [, , command, ...args] = process.argv;
+  const flags = parseFlags(args);
+  try {
+    return await dispatchCommand(command, args, flags);
+  } catch (error) {
+    const cwd = process.cwd();
+    if (
+      !(error instanceof StaleReleaseError) ||
+      (command && command !== "run") ||
+      loadConfig(cwd).config["review-mode"] === "direct"
+    ) {
+      throw error;
+    }
+    await prepareCorrectiveReviewRequest(
+      cwd,
+      error.releases,
+      flags,
+      flags.json ? undefined : console,
+      true,
+    );
+    return 0;
+  }
 }
 
 main()

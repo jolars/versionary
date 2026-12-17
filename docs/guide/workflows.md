@@ -83,12 +83,14 @@ release files. Unrelated changes can pass this check. Each release tags the
 commit that merged its release state, so later commits stay eligible for the
 next release. External release tooling receives the same checked commit.
 
-If Versionary reports a stale release plan, run `versionary pr` from the base
-branch to prepare a corrective PR. The corrective PR regenerates the pending
-release from the last published state while keeping the changes that landed on
-the branch. Review and merge it to publish the corrected release. If the
-changes cancel the release, the corrective PR restores the last published
-version and changelog.
+In PR review mode, `versionary run` prepares a corrective PR when the release
+plan is stale. The corrective PR regenerates the pending release from the last
+published state while keeping the changes that landed on the branch. Review and
+merge it to publish the corrected release. If the changes cancel the release,
+the corrective PR restores the last published version and changelog.
+
+The explicit `versionary release` command fails on a stale plan. To prepare a
+corrective PR manually, run `versionary pr` from the base branch.
 
 To catch a stale plan before merging, run `versionary release --dry-run` against
 the tested merge commit for release PRs. Check out the full history and tags, and
@@ -110,10 +112,10 @@ The GitHub Action skips an outdated ordinary push run after the branch advances,
 which prevents an older run from overwriting release planning based on a newer
 commit. A commit with the explicit `Versionary-Release: true` marker is an
 exception: if it remains an ancestor of the current branch tip, its run may
-publish that exact commit. An unrelated commit can therefore land while the
-release checks are running without forcing a recovery PR. If the release commit
-is no longer on the branch—for example, after a force-push—the Action still
-skips it.
+publish that exact commit. If its release plan is stale and the branch has
+advanced, the current branch run handles corrective PR preparation. If the
+release commit is no longer on the branch—for example, after a force-push—the
+Action still skips it.
 
 ## Maintenance releases
 

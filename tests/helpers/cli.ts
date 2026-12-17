@@ -21,10 +21,18 @@ export function mockGitHubEnv(): NodeJS.ProcessEnv {
 }
 
 export function runCli(cwd: string, ...args: string[]): string {
+  return runCliWithEnv(cwd, {}, ...args);
+}
+
+export function runCliWithEnv(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  ...args: string[]
+): string {
   return execFileSync(tsx, [cli, ...args], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    env: mockGitHubEnv(),
+    env: { ...mockGitHubEnv(), ...env },
   }).trim();
 }

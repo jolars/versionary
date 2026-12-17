@@ -10,7 +10,7 @@ import {
   prepareSeparateReleasePrs,
 } from "../src/release/pr.js";
 import { runReleaseDetailed } from "../src/release/release.js";
-import { runCli } from "./helpers/cli.js";
+import { runCli, runCliWithEnv } from "./helpers/cli.js";
 
 const { createReleaseMetadata } = vi.hoisted(() => ({
   createReleaseMetadata: vi.fn(async () => ({
@@ -22,6 +22,7 @@ vi.mock("../src/scm/client.js", () => ({
 }));
 
 const directories: string[] = [];
+const pushEnv = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" };
 
 function write(cwd: string, file: string, content: string): void {
   const target = path.join(cwd, file);
@@ -92,21 +93,42 @@ describe("release PR freshness", () => {
       write(cwd, "fix.txt", "late fix\n");
       commit(cwd, "fix: include the late fix");
       const stale = merge(cwd, release.branch, squash);
+      git(cwd, "push", "origin", "main");
 
-      expect(() => runCli(cwd, "run", "--json")).toThrow(
-        /Stale release plan for v1\.1\.0.*release notes changed/i,
-      );
       expect(() => runCli(cwd, "release", "--dry-run")).toThrow(
         /include the late fix/,
       );
-      expect(git(origin, "tag", "--list")).toBe("v1.0.0");
       git(cwd, "tag", "ci-snapshot", stale);
-      expect(runCli(cwd, "pr", "--dry-run")).toContain(
-        "would prepare corrective release PR",
-      );
+      const prepared = git(cwd, "rev-parse", release.branch);
+      expect(
+        JSON.parse(runCli(cwd, "run", "--json", "--dry-run")),
+      ).toMatchObject({
+        action: "pr-dry-run",
+        message: expect.stringContaining("would prepare corrective release PR"),
+        releaseCreated: false,
+        tagNames: [],
+        reviewRequests: [{ status: "dry-run", targets: [{ tag: "v1.1.0" }] }],
+      });
       expect(git(cwd, "rev-parse", "HEAD")).toBe(stale);
+      expect(git(cwd, "rev-parse", release.branch)).toBe(prepared);
+      expect(git(origin, "branch", "--list", release.branch)).toBe("");
       expect(git(cwd, "status", "--short")).toBe("");
-      expect(runCli(cwd, "pr")).toContain("Prepared corrective release PR");
+      expect(
+        JSON.parse(runCliWithEnv(cwd, pushEnv, "run", "--json")),
+      ).toMatchObject({
+        action: "pr-prepared",
+        message: expect.stringContaining("Prepared corrective release PR"),
+        releaseCreated: false,
+        tagNames: [],
+        branch: release.branch,
+        reviewUrl: "https://example.test/pull/1",
+        reviewRequests: [{ status: "recovered", targets: [{ tag: "v1.1.0" }] }],
+      });
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(stale);
+      expect(git(origin, "tag", "--list")).toBe("v1.0.0");
+      expect(git(origin, "rev-parse", release.branch)).toBe(
+        git(cwd, "rev-parse", release.branch),
+      );
       const notes = git(cwd, "show", `${release.branch}:CHANGELOG.md`);
       expect(notes).toContain("add a feature");
       expect(notes).toContain("include the late fix");
@@ -123,8 +145,37 @@ describe("release PR freshness", () => {
       expect(git(origin, "rev-parse", "v1.1.0")).toBe(corrected);
       expect(git(cwd, "show", "v1.1.0:fix.txt")).toBe("late fix");
     },
-    15_000, // Each variant starts the CLI five times in separate processes.
+    15_000,
   );
+
+  it("leaves corrective PR preparation to the current push after main advances", () => {
+    const { cwd, origin } = setup();
+    commit(cwd, "feat: first feature");
+    const release = prepareReleasePr(cwd);
+    git(cwd, "checkout", "main");
+    commit(cwd, "fix: landed before merge");
+    const stale = merge(cwd, release.branch);
+    commit(cwd, "feat: landed after merge");
+    git(cwd, "push", "origin", "main");
+    git(cwd, "checkout", "--detach", stale);
+
+    expect(
+      JSON.parse(runCliWithEnv(cwd, pushEnv, "run", "--json")),
+    ).toMatchObject({
+      action: "release-skipped",
+      releaseCreated: false,
+      tagNames: [],
+    });
+    expect(git(origin, "branch", "--list", release.branch)).toBe("");
+    expect(git(origin, "tag", "--list")).toBe("v1.0.0");
+    git(cwd, "checkout", "main");
+    expect(runCliWithEnv(cwd, pushEnv, "run")).toContain(
+      "Prepared corrective release PR",
+    );
+    expect(git(origin, "show", `${release.branch}:CHANGELOG.md`)).toContain(
+      "landed after merge",
+    );
+  });
 
   it("restores the published state when a late revert cancels the release", () => {
     const { cwd, origin } = setup();
@@ -161,10 +212,12 @@ describe("release PR freshness", () => {
     git(cwd, "checkout", "main");
     commit(cwd, "feat: landed before merge");
     merge(cwd, release.branch);
-    expect(() => runCli(cwd, "run", "--json")).toThrow(
-      /current plan calls for v1\.1\.0/i,
-    );
-    expect(runCli(cwd, "pr")).toContain("Prepared corrective release PR");
+    expect(JSON.parse(runCli(cwd, "run", "--json"))).toMatchObject({
+      action: "pr-prepared",
+      releaseCreated: false,
+      tagNames: [],
+      reviewRequests: [{ status: "recovered", targets: [{ tag: "v1.1.0" }] }],
+    });
     const corrected = merge(cwd, release.branch);
     expect(JSON.parse(runCli(cwd, "run", "--json"))).toMatchObject({
       action: "release-ready",
@@ -327,7 +380,7 @@ describe("release PR freshness", () => {
     git(cwd, "merge", "--no-commit", "--no-ff", "-X", "ours", release.branch);
     git(cwd, "checkout", "HEAD", "--", "CHANGELOG.md");
     commit(cwd, "Merge release PR");
-    expect(() => runCli(cwd, "run", "--json")).toThrow(
+    expect(() => runCli(cwd, "release", "--dry-run")).toThrow(
       /Generated release notes are missing or incomplete in CHANGELOG\.md/,
     );
     expect(git(origin, "tag", "--list")).toBe("v1.0.0");

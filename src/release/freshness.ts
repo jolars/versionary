@@ -30,15 +30,21 @@ export interface StaleRelease {
   reason: string;
 }
 
+export class StaleReleaseError extends Error {
+  constructor(readonly releases: StaleRelease[]) {
+    const details = releases.map(
+      ({ intents, reason }) =>
+        `Stale release plan for ${intents.map(({ target }) => target.tag).join(", ")}. ${reason}`,
+    );
+    super(
+      `${details.join("\n")}\nRun versionary pr on the base branch to prepare a corrective release PR.`,
+    );
+    this.name = "StaleReleaseError";
+  }
+}
+
 export function failOnStaleReleases(stale: StaleRelease[]): void {
-  if (stale.length === 0) return;
-  const details = stale.map(
-    ({ intents, reason }) =>
-      `Stale release plan for ${intents.map(({ target }) => target.tag).join(", ")}. ${reason}`,
-  );
-  throw new Error(
-    `${details.join("\n")}\nRun versionary pr on the base branch to prepare a corrective release PR.`,
-  );
+  if (stale.length > 0) throw new StaleReleaseError(stale);
 }
 
 export function groupReleaseIntents(
