@@ -1,4 +1,4 @@
-# Versionary <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jolars/versionary/main/assets/logo/logo-small-dark.png" /><img src="https://raw.githubusercontent.com/jolars/versionary/main/assets/logo/logo-small.png" align="right" width="189" alt="Versionary logo" /></picture>
+# Versionary <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jolars/versionary/main/assets/logo/logo-small-dark.png" /><img src="https://raw.githubusercontent.com/jolars/versionary/main/assets/logo/logo-small.png" align="right" width="139" alt="Versionary logo" /></picture>
 
 [![ci](https://github.com/jolars/versionary/actions/workflows/ci.yml/badge.svg)](https://github.com/jolars/versionary/actions/workflows/ci.yml)
 [![npm
