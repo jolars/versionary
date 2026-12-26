@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.14.0](https://github.com/jolars/versionary/compare/v1.13.0...v1.14.0) (2026-12-26)
+
+### Features
+
+- credit only first-time contributors in GitHub release notes by default ([`d269f3f`](https://github.com/jolars/versionary/commit/d269f3f14351d13380537e6cd7721b71e83f0468))
+
 ## [1.13.0](https://github.com/jolars/versionary/compare/v1.12.0...v1.13.0) (2026-12-17)
 
 ### Features
