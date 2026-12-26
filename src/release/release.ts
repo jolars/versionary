@@ -569,6 +569,7 @@ export async function runReleaseDetailed(
           target.path,
           notesSha ?? head,
           intentByPath.get(target.path),
+          reviewed["include-commit-authors"] !== true,
         );
       } catch {
         options.logger?.warn(

@@ -83,7 +83,14 @@ function setupRepo(
     );
   }
   git(cwd, "add", ".");
-  git(cwd, "commit", "-m", "chore: initialize");
+  git(
+    cwd,
+    "commit",
+    "-m",
+    "chore: initialize",
+    "-m",
+    "Co-authored-by: Ada Alias <old@example.test>",
+  );
   git(cwd, "tag", "v1.0.0");
   git(cwd, "tag", "child-v1.0.0");
   write(cwd, "index.js", "export const fixed = true;\n");
@@ -192,54 +199,71 @@ describe.each(["pr", "direct"] as const)(
       }
     });
 
-    it("appends package contributor credits to GitHub release notes by default", async () => {
-      const cwd = setupRepo(mode, undefined, undefined, undefined);
-      write(
-        cwd,
-        ".mailmap",
-        "Alice Example <alice@example.test> <alias@example.test>\n",
-      );
-      write(cwd, "README.md", "Project documentation\n");
-      git(cwd, "add", ".mailmap", "README.md");
-      git(
-        cwd,
-        "commit",
-        "--author=Alice Alias <alias@example.test>",
-        "-m",
-        "docs: describe the project",
-        "-m",
-        "Co-authored-by: Ada Example <ada@example.test>\nCo-authored-by: Dependabot[bot] <100+dependabot[bot]@users.noreply.github.com>",
-      );
-      git(cwd, "push", "origin", "main");
-      if (mode === "pr") {
-        const prepared = prepareReleasePr(cwd);
-        git(cwd, "checkout", "main");
-        git(cwd, "merge", "--no-ff", prepared.branch);
+    it.each([undefined, true])(
+      "credits contributors with include-commit-authors set to %s",
+      async (includeAuthors) => {
+        const cwd = setupRepo(
+          mode,
+          undefined,
+          undefined,
+          undefined,
+          includeAuthors,
+        );
+        write(
+          cwd,
+          ".mailmap",
+          "Alice Example <alice@example.test> <alias@example.test>\nAda Example <ada@example.test> <old@example.test>\n",
+        );
+        write(cwd, "README.md", "Project documentation\n");
+        git(cwd, "add", ".mailmap", "README.md");
+        git(
+          cwd,
+          "commit",
+          "--author=Alice Alias <alias@example.test>",
+          "-m",
+          "docs: describe the project",
+          "-m",
+          "Co-authored-by: Ada Example <ada@example.test>\nCo-authored-by: Dependabot[bot] <100+dependabot[bot]@users.noreply.github.com>",
+        );
         git(cwd, "push", "origin", "main");
-      }
+        if (mode === "pr") {
+          const prepared = prepareReleasePr(cwd);
+          git(cwd, "checkout", "main");
+          git(cwd, "merge", "--no-ff", prepared.branch);
+          git(cwd, "push", "origin", "main");
+        }
 
-      const publish = () =>
-        mode === "direct" ? runDirectRelease(cwd) : runReleaseDetailed(cwd);
-      expect((await publish()).action).toBe("release-published");
-      const credits = [
-        [
-          "v1.0.1",
-          "CHANGELOG.md",
-          ["Ada Example", "Alice Example", "Test User"],
-        ],
-        ["child-v1.0.1", "packages/child/CHANGELOG.md", ["Test User"]],
-      ] as const;
-      for (const [tag, changelog, names] of credits) {
-        const release = createReleaseMetadata.mock.calls.find(
-          ([input]) => input.tag === tag,
-        )?.[0];
-        expect(
-          release?.contributors?.authors.map(({ name }) => name).sort(),
-        ).toEqual(names);
-        expect(
-          fs.readFileSync(path.join(cwd, changelog), "utf8"),
-        ).not.toContain("## Contributors");
-      }
-    });
+        const publish = () =>
+          mode === "direct" ? runDirectRelease(cwd) : runReleaseDetailed(cwd);
+        expect((await publish()).action).toBe("release-published");
+        const credits = [
+          [
+            "v1.0.1",
+            "CHANGELOG.md",
+            includeAuthors
+              ? ["Ada Example", "Alice Example", "Test User"]
+              : ["Alice Example"],
+          ],
+          [
+            "child-v1.0.1",
+            "packages/child/CHANGELOG.md",
+            includeAuthors ? ["Test User"] : [],
+          ],
+        ] as const;
+        for (const [tag, changelog, names] of credits) {
+          const release = createReleaseMetadata.mock.calls.find(
+            ([input]) => input.tag === tag,
+          )?.[0];
+          expect(
+            release?.contributors?.authors.map(({ name }) => name).sort() ?? [],
+          ).toEqual(names);
+          if (!names.length) expect(release?.contributors).toBeUndefined();
+          else expect(release?.contributors?.newOnly).toBe(!includeAuthors);
+          expect(
+            fs.readFileSync(path.join(cwd, changelog), "utf8"),
+          ).not.toContain("## Contributors");
+        }
+      },
+    );
   },
 );

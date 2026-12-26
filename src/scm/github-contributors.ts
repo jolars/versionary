@@ -78,5 +78,7 @@ export async function renderGitHubContributors(
   const lines = [...credits.values()]
     .sort((a, b) => a.localeCompare(b, "en"))
     .map((label) => `- ${label}`);
-  return lines.length ? `\n\n## Contributors\n\n${lines.join("\n")}` : "";
+  return lines.length
+    ? `\n\n## ${contributors.newOnly ? "New Contributors" : "Contributors"}\n\n${lines.join("\n")}`
+    : "";
 }

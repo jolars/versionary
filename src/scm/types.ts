@@ -67,6 +67,7 @@ export interface ScmReleaseMetadataInput {
 }
 
 export interface ScmReleaseContributors {
+  newOnly?: boolean;
   commits: string[];
   authors: { name: string; email: string; canonicalEmail: string }[];
 }

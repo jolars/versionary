@@ -111,18 +111,18 @@ function isValidCommitish(cwd: string, ref: string): boolean {
   }
 }
 
-function resolveRange(cwd: string, baselineSha?: string | null): string {
-  const baseRef = baselineSha ?? "";
-  if (!baseRef) {
-    const latestTag = getLatestReleaseTag(cwd);
-    return latestTag ? `${latestTag}..HEAD` : "HEAD";
-  }
-  if (isValidCommitish(cwd, baseRef)) {
-    return `${baseRef}..HEAD`;
-  }
+export function resolveReleaseBase(
+  cwd: string,
+  baselineSha?: string | null,
+): string {
+  return baselineSha && isValidCommitish(cwd, baselineSha)
+    ? baselineSha
+    : getLatestReleaseTag(cwd);
+}
 
-  const latestTag = getLatestReleaseTag(cwd);
-  return latestTag ? `${latestTag}..HEAD` : "HEAD";
+function resolveRange(cwd: string, baselineSha?: string | null): string {
+  const base = resolveReleaseBase(cwd, baselineSha);
+  return base ? `${base}..HEAD` : "HEAD";
 }
 
 function readGitLog(

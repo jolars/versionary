@@ -152,10 +152,14 @@ export const configSchema = z
       ),
     "bump-minor-pre-major": deprecatedBumpMinorPreMajorSchema,
     "allow-stable-major": z.boolean().optional(),
-    "include-commit-authors": z.boolean().optional().meta({
-      default: true,
-      description: "Append contributor credits to GitHub release notes.",
-    }),
+    "include-commit-authors": z
+      .union([z.boolean(), z.literal("new")])
+      .optional()
+      .meta({
+        default: "new",
+        description:
+          "Credit first-time contributors in GitHub release notes by default. Set true for all contributors or false to omit credits.",
+      }),
     "exclude-paths": z.array(z.string()).optional(),
     "release-type": z
       .union([z.string().min(1), z.array(z.string().min(1)).min(1)])

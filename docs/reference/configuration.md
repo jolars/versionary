@@ -46,7 +46,7 @@ is the single source of truth for the config shape.
 | `allow-stable-major`         | boolean               | `false`                  | Allow a breaking `0.y.z` release to become `1.0.0`. See [pre-1.0 policy](/guide/versioning#pre-1-0-policy). |
 | `exclude-paths`              | string[]              | —                        | Glob/path prefixes whose changes don't, on their own, count toward a bump. Applies repo-wide and to every package. |
 | `commit-overrides`           | object                | —                        | Exclusions or replacement messages keyed by full commit SHA. See [commit overrides](#commit-overrides). |
-| `include-commit-authors`     | boolean               | `true`                   | Append contributor credits to GitHub release notes. |
+| `include-commit-authors`     | boolean or `"new"`    | `"new"`                  | Choose whom to credit in GitHub release notes. |
 
 ### `release-pr-checks`
 
@@ -67,20 +67,19 @@ configuration fails the decision command rather than producing a skip result.
 
 ### `include-commit-authors`
 
-Versionary appends a **Contributors** section to GitHub releases by default.
-Set `"include-commit-authors": false` to omit the section. The option works
-with both release PRs and direct releases. It leaves tracked changelogs and
-external release handoffs unchanged.
+By default, Versionary lists first-time authors and co-authors under **New Contributors**
+in GitHub release notes. It checks the entire repository history
+through the previous release or configured baseline for matching email addresses.
+Versionary applies `.mailmap` aliases and includes `Co-authored-by` trailers.
+In a monorepo, each package uses its own release range and path filters.
 
-Each release credits authors and people named in `Co-authored-by` trailers
-from the commits considered for that release. In a monorepo, each package
-release uses its own commit range and path filters. Versionary applies
-`.mailmap` aliases, lists each name once, and skips merge commits, automated
-release commits, and identities marked `[bot]`. Versionary uses `@mentions`
-when GitHub links a commit author or co-author to an account, and falls back
-to Git display names when no account is available. GitHub uses the mentions
-to show contributor avatars on the release page. Versionary omits the section
-when there are no eligible contributors.
+Set `"include-commit-authors"` to `"new"` for the default behavior, `true` to
+list everyone who contributed to the release under **Contributors**, or `false`
+to omit the section. These settings apply to both release PRs and direct releases.
+
+Versionary skips merge commits, automated release commits, and identities
+marked `[bot]`. It lists each contributor once, using a GitHub `@mention` when
+available and the Git display name otherwise. It omits empty sections.
 
 ### `commit-overrides`
 

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolveReleaseBase } from "../git/commits.js";
 import {
   gitText,
   undoReleaseChanges,
@@ -7,7 +8,7 @@ import {
 import type { ScmReleaseContributors } from "../scm/types.js";
 import { isReleaseCommitMessage } from "./commit.js";
 import { createReleasePlan } from "./plan.js";
-import type { ReleaseIntent } from "./state.js";
+import { type ReleaseIntent, readReleaseTargets } from "./state.js";
 
 const contactPattern = /^(.+) <([^\s<>]+)>$/u;
 const botIdentity = /\[bot\](?: <|@)/iu;
@@ -70,6 +71,7 @@ export function collectReleaseContributors(
   packagePath: string,
   releaseSha: string,
   intent?: ReleaseIntent,
+  newOnly = true,
 ): ScmReleaseContributors | undefined {
   // The intent points to the inputs used to prepare the changelog.
   const baseline = intent?.baselineSha;
@@ -91,11 +93,41 @@ export function collectReleaseContributors(
     const commits = plan.packages
       ? (plan.packages.find(({ path }) => path === packagePath)?.commits ?? [])
       : plan.commits;
-    return readContributorIdentities(
+    const contributors = readContributorIdentities(
       worktree,
       commits
         .filter(({ fullMessage }) => !isReleaseCommitMessage(fullMessage))
         .map(({ hash }) => hash),
     );
+    if (!contributors) return undefined;
+    if (!newOnly) return { ...contributors, newOnly };
+
+    const packageTag = plan.packages
+      ? readReleaseTargets(worktree).find(({ path }) => path === packagePath)
+          ?.tag
+      : undefined;
+    const base = resolveReleaseBase(worktree, packageTag ?? plan.baselineSha);
+    if (!base) return { ...contributors, newOnly };
+
+    // Git shortlog applies the current mailmap to both authors and co-authors.
+    const history = gitText(
+      worktree,
+      "shortlog",
+      "-sne",
+      "--no-merges",
+      "--group=author",
+      "--group=trailer:co-authored-by",
+      base,
+      "--",
+    );
+    const previousEmails = new Set(
+      history
+        .split("\n")
+        .map((line) => contactPattern.exec(line)?.[2]?.toLowerCase()),
+    );
+    const authors = contributors.authors.filter(
+      ({ canonicalEmail }) => !previousEmails.has(canonicalEmail.toLowerCase()),
+    );
+    return authors.length ? { ...contributors, authors, newOnly } : undefined;
   });
 }

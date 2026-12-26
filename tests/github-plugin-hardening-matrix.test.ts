@@ -566,6 +566,7 @@ describe("github plugin hardening matrix", () => {
         {
           ...releaseInput,
           contributors: {
+            newOnly: lookupSucceeds,
             commits: [commit],
             authors: [
               {
@@ -606,7 +607,7 @@ describe("github plugin hardening matrix", () => {
         : "- Ada\n- Alice\n- Bob";
       expect(mockApi.repos.createRelease).toHaveBeenCalledWith(
         expect.objectContaining({
-          body: `${releaseInput.notes}\n\n## Contributors\n\n${names}`,
+          body: `${releaseInput.notes}\n\n## ${lookupSucceeds ? "New Contributors" : "Contributors"}\n\n${names}`,
         }),
       );
     },

@@ -55,7 +55,7 @@ export interface VersionaryConfig {
   /** @deprecated Use `allow-stable-major` with the inverse value. */
   "bump-minor-pre-major"?: boolean;
   "allow-stable-major"?: boolean;
-  "include-commit-authors"?: boolean;
+  "include-commit-authors"?: boolean | "new";
   "exclude-paths"?: string[];
   "commit-overrides"?: Record<string, VersionaryCommitOverride>;
   "release-type"?: string | string[];

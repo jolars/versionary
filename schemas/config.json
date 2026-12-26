@@ -77,9 +77,17 @@
       "type": "boolean"
     },
     "include-commit-authors": {
-      "default": true,
-      "description": "Append contributor credits to GitHub release notes.",
-      "type": "boolean"
+      "default": "new",
+      "description": "Credit first-time contributors in GitHub release notes by default. Set true for all contributors or false to omit credits.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "const": "new"
+        }
+      ]
     },
     "exclude-paths": {
       "type": "array",
