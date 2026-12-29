@@ -6,7 +6,7 @@ running your first release plan. For unattended CI usage, see
 
 ## Requirements
 
-- Node.js 20+ (the CLI is published as an ESM package).
+- The CLI requires Node.js 20 or later. We test on Node.js 22, 24, and 26.
 - A git repository with a full history (`fetch-depth: 0` in CI), so Versionary
   can analyze commits since the last release.
 - For some strategies, the matching toolchain must be on `PATH` (e.g. `cargo`
